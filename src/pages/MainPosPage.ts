@@ -730,6 +730,12 @@ export class MainPosPage {
     if (createBtn) {
       createBtn.disabled = items.length === 0 || this.isSubmitting;
     }
+
+    // Sync active highlight on quick discount chips strictly to current discountValue
+    this.container.querySelectorAll('#pos-quick-chips .quick-chip').forEach((chip) => {
+      const chipVal = Number((chip as HTMLElement).getAttribute('data-val')) || 0;
+      chip.classList.toggle('active', this.discountValue > 0 && this.discountValue === chipVal);
+    });
   }
 
   private renderQuickDiscountChips(): string {

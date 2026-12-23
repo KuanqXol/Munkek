@@ -1262,6 +1262,7 @@ summary:focus-visible,
   flex: 1 1 auto;
   min-height: 68px;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
@@ -1337,6 +1338,9 @@ summary:focus-visible,
   font-size: 12px;
   color: var(--text-muted);
   white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pos-cart-row-controls {
@@ -1534,7 +1538,8 @@ summary:focus-visible,
   cursor: pointer;
 }
 
-.quick-chip:hover {
+.quick-chip:hover,
+.quick-chip.active {
   background: var(--primary-light);
   border-color: var(--primary-border);
   color: var(--primary);
@@ -2849,6 +2854,38 @@ summary:focus-visible,
   .pos-summary-footer {
     padding: 8px 11px 10px;
     gap: 6px;
+  }
+
+  .pos-cart-items {
+    padding: 8px 9px;
+  }
+
+  .pos-cart-row {
+    padding: 7px 8px;
+  }
+
+  .pos-cart-row-controls {
+    gap: 5px;
+  }
+
+  .pos-cart-row-price {
+    font-size: 11px;
+  }
+
+  .pos-cart-row-total {
+    min-width: auto;
+    font-size: 12.5px;
+  }
+
+  .btn-cart-dec,
+  .btn-cart-inc {
+    width: 22px;
+    height: 22px;
+  }
+
+  .cart-qty {
+    min-width: 20px;
+    font-size: 12.5px;
   }
 
   .pos-final-total-row {

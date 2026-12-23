@@ -470,6 +470,7 @@ class MunKekApp {
 
     const viewport = document.getElementById('content-viewport');
     if (!viewport) return;
+    viewport.scrollTop = 0;
 
     // Render corresponding page
     switch (page) {
