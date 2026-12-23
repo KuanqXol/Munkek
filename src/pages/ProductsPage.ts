@@ -165,18 +165,16 @@ export class ProductsPage {
 
     tableWrapper.innerHTML = `
       <div class="table-container">
-        <table class="data-table">
+        <table class="data-table products-table">
           <thead>
             <tr>
-              <th style="width: 56px;">Ảnh</th>
-              <th style="width: 92px;">Mã</th>
+              <th style="width: 54px;">Ảnh</th>
               <th>Sản phẩm</th>
-              <th style="width: 150px;">Nhóm hàng</th>
-              <th style="width: 90px;">Đơn vị</th>
+              <th style="width: 132px;">Nhóm hàng</th>
+              <th style="width: 78px;">Đơn vị</th>
               <th class="col-num" style="width: 130px;">Giá bán</th>
-              <th class="col-num" style="width: 120px;">Giá vốn</th>
-              <th style="text-align: center; width: 105px;">Hiển thị</th>
-              <th class="col-actions" style="width: 132px;">Thao tác</th>
+              <th style="text-align: center; width: 96px;">Hiển thị</th>
+              <th class="col-actions" style="width: 118px;">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -205,9 +203,11 @@ export class ProductsPage {
         <td>
           <img src="${imgUrl}" alt="${escapeHtml(p.name)}" class="table-prod-thumb" loading="lazy" />
         </td>
-        <td><strong class="code-text">${escapeHtml(p.id)}</strong></td>
         <td>
-          <div class="cell-primary-title">${escapeHtml(p.name)}</div>
+          <div style="display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;">
+            <span class="cell-primary-title">${escapeHtml(p.name)}</span>
+            <span class="code-text" style="font-size: 11px;">${escapeHtml(p.id)}</span>
+          </div>
           ${
             specialtyMeta.length > 0
               ? `<div class="cell-sub-meta">${escapeHtml(specialtyMeta.join(' • '))}</div>`
@@ -223,12 +223,10 @@ export class ProductsPage {
         <td class="cell-muted">${escapeHtml(unitText)}</td>
         <td class="col-num">
           <strong class="money-primary">${formatCurrency(p.unitPrice)}</strong>
-        </td>
-        <td class="col-num">
           ${
             p.costPrice !== undefined
-              ? `<span class="money-secondary">${formatCurrency(p.costPrice)}</span>`
-              : `<span class="cell-placeholder">—</span>`
+              ? `<div class="cell-sub-meta tabular-num">Vốn: ${formatCurrency(p.costPrice)}</div>`
+              : ''
           }
         </td>
         <td style="text-align: center;">
@@ -244,7 +242,7 @@ export class ProductsPage {
         <td class="col-actions">
           <div class="row-actions">
             <button class="btn btn-secondary btn-sm btn-product-edit" data-id="${escapeHtml(p.id)}" type="button" title="Sửa sản phẩm">
-              ${icons.edit} <span>Sửa</span>
+              Sửa
             </button>
             <button class="btn btn-secondary btn-sm btn-icon-danger btn-product-delete" data-id="${escapeHtml(p.id)}" type="button" title="Xóa sản phẩm" aria-label="Xóa sản phẩm">
               ${icons.trash}

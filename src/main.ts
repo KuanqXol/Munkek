@@ -1,3 +1,4 @@
+import './styles/fonts.css';
 import './styles/main.css';
 import { storageService } from './services/storageService.ts';
 import { productService } from './services/productService.ts';
@@ -543,6 +544,23 @@ class MunKekApp {
     `;
   }
 }
+
+// Global safety net so unexpected errors never leave a silent blank screen
+window.addEventListener('error', (event) => {
+  console.error('Unhandled window error:', event.error || event.message);
+  const root = document.getElementById('app');
+  if (root && root.children.length === 0) {
+    root.innerHTML = `<div class="onboarding-container"><div class="onboarding-card"><h2>Đã xảy ra lỗi hiển thị</h2><pre style="font-size:12px;margin:12px 0;white-space:pre-wrap;color:#b4232c;">${escapeHtml(event.message || String(event.error))}</pre><button class="btn btn-primary" onclick="window.location.reload()">Tải lại</button></div></div>`;
+  }
+});
+
+window.addEventListener('unhandledrejection', (event) => {
+  console.error('Unhandled promise rejection:', event.reason);
+  const root = document.getElementById('app');
+  if (root && root.children.length === 0) {
+    root.innerHTML = `<div class="onboarding-container"><div class="onboarding-card"><h2>Đã xảy ra lỗi tải dữ liệu</h2><pre style="font-size:12px;margin:12px 0;white-space:pre-wrap;color:#b4232c;">${escapeHtml(String(event.reason))}</pre><button class="btn btn-primary" onclick="window.location.reload()">Tải lại</button></div></div>`;
+  }
+});
 
 // Bootstrap MunKek Application
 const initMunKek = () => {
