@@ -156,7 +156,7 @@ export class MainPosPage {
             <!-- Subtotal Row -->
             <div class="pos-price-row">
               <span class="label">Tạm tính:</span>
-              <span class="value" id="pos-subtotal-val">0đ</span>
+              <span class="value tabular-num" id="pos-subtotal-val">0 ₫</span>
             </div>
 
             <!-- Discount Section -->
@@ -196,7 +196,7 @@ export class MainPosPage {
 
               <div class="pos-price-row discount-row" id="pos-discount-applied-row" style="${this.discountType === 'none' ? 'display: none;' : ''}">
                 <span class="label">Đã giảm:</span>
-                <span class="value text-danger" id="pos-discount-amount-val">-0đ</span>
+                <span class="value text-danger tabular-num" id="pos-discount-amount-val">-0 ₫</span>
               </div>
             </div>
 
@@ -206,7 +206,7 @@ export class MainPosPage {
                 <div class="total-label">Tổng thanh toán</div>
                 <div class="total-subtext" id="pos-savings-subtext"></div>
               </div>
-              <div class="total-amount" id="pos-final-total-val">0đ</div>
+              <div class="total-amount tabular-num" id="pos-final-total-val">0 ₫</div>
             </div>
 
             <!-- Optional Customer Info Toggle -->
