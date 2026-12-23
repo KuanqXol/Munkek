@@ -350,21 +350,21 @@ class MunKekApp {
             <span class="nav-icon">${icons.plus}</span>
             <span>Tạo đơn</span>
           </button>
-          <button class="nav-item ${this.currentPage === 'orders' ? 'active' : ''}" data-page="orders">
-            <span class="nav-icon">${icons.orders}</span>
-            <span>Đơn hàng</span>
-          </button>
           <button class="nav-item ${this.currentPage === 'customers' ? 'active' : ''}" data-page="customers">
             <span class="nav-icon">${icons.customer}</span>
             <span>Khách hàng</span>
           </button>
-          <button class="nav-item ${this.currentPage === 'analytics' ? 'active' : ''}" data-page="analytics">
-            <span class="nav-icon">${icons.dashboard}</span>
-            <span>Thống kê</span>
-          </button>
           <button class="nav-item ${this.currentPage === 'products' ? 'active' : ''}" data-page="products">
             <span class="nav-icon">${icons.cake}</span>
             <span>Sản phẩm</span>
+          </button>
+          <button class="nav-item ${this.currentPage === 'orders' ? 'active' : ''}" data-page="orders">
+            <span class="nav-icon">${icons.orders}</span>
+            <span>Đơn hàng</span>
+          </button>
+          <button class="nav-item ${this.currentPage === 'analytics' ? 'active' : ''}" data-page="analytics">
+            <span class="nav-icon">${icons.dashboard}</span>
+            <span>Thống kê</span>
           </button>
           <button class="nav-item ${this.currentPage === 'settings' ? 'active' : ''}" data-page="settings">
             <span class="nav-icon">${icons.settings}</span>
