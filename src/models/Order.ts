@@ -97,44 +97,114 @@ export function normalizeDiscountType(raw?: string | null): 'none' | 'percent' |
 }
 
 export interface OrderPaymentSummary {
-  total: number;
-  collected: number;
-  remaining: number;
+  total: number; // Giá trị đơn sau giảm (finalTotal)
+  recordedDeposit: number; // Tiền cọc thực sự được ghi nhận trên đơn
+  hasRecordedDeposit: boolean; // Có ghi nhận tiền cọc hợp lệ trong dữ liệu hay không
+  collected: number; // Bằng recordedDeposit — không suy diễn thu đủ khi thiếu dữ liệu
+  remaining: number | null; // Chỉ tính khi có ghi nhận cọc; null nếu chưa ghi nhận thông tin thanh toán
   hasLegacyPaymentTracking: boolean;
 }
 
 /**
- * Single source of truth for collected vs remaining amount across Details Modal, CSV export, and Analytics.
+ * Single source of truth for order value and recorded deposit across Details Modal, CSV export, and Analytics.
+ * Never fabricates "paid in full" when deposit/payment confirmation is absent.
  */
 export function getOrderPaymentSummary(
   order: Pick<Order, 'finalTotal' | 'total' | 'deposit' | 'status'>
 ): OrderPaymentSummary {
   const total = Math.max(0, Math.round(Number(order.finalTotal ?? order.total) || 0));
   const status = order.status ? String(order.status) : undefined;
-  const hasExplicitDeposit = order.deposit !== undefined && order.deposit !== null;
-  const deposit = hasExplicitDeposit ? Math.max(0, Math.round(Number(order.deposit) || 0)) : 0;
+  const hasExplicitDeposit =
+    order.deposit !== undefined && order.deposit !== null && !isNaN(Number(order.deposit));
+  const rawDeposit = hasExplicitDeposit ? Math.max(0, Math.round(Number(order.deposit))) : 0;
 
   if (status === 'cancelled') {
-    return { total, collected: 0, remaining: 0, hasLegacyPaymentTracking: true };
+    return {
+      total,
+      recordedDeposit: 0,
+      hasRecordedDeposit: false,
+      collected: 0,
+      remaining: 0,
+      hasLegacyPaymentTracking: true,
+    };
   }
 
-  if (status === 'completed') {
-    return { total, collected: total, remaining: 0, hasLegacyPaymentTracking: hasExplicitDeposit };
+  // Deposit explicitly present in the order record (including explicit 0 on tracked orders)
+  if (hasExplicitDeposit) {
+    const recordedDeposit = rawDeposit;
+    const remaining = Math.max(0, total - recordedDeposit);
+    return {
+      total,
+      recordedDeposit,
+      hasRecordedDeposit: rawDeposit > 0,
+      collected: recordedDeposit,
+      remaining,
+      hasLegacyPaymentTracking: true,
+    };
   }
 
-  if (status === 'pending' || status === 'preparing') {
-    const collected = Math.min(total, deposit);
-    const remaining = Math.max(0, total - collected);
-    return { total, collected, remaining, hasLegacyPaymentTracking: true };
+  return {
+    total,
+    recordedDeposit: 0,
+    hasRecordedDeposit: false,
+    collected: 0,
+    remaining: null,
+    hasLegacyPaymentTracking: Boolean(status || hasExplicitDeposit),
+  };
+}
+
+/**
+ * Allocate order-level discount proportionally across line items using Largest Remainder Method
+ * with deterministic index tie-breaking so sum(lineNetRevenues) === order.finalTotal exactly.
+ */
+export function allocateOrderItemNetRevenues(
+  order: Pick<Order, 'items' | 'subtotal' | 'discountAmount' | 'finalTotal'>
+): number[] {
+  const items = order.items || [];
+  if (items.length === 0) return [];
+
+  const targetTotal = Math.max(0, Math.round(Number(order.finalTotal) || 0));
+  if (targetTotal === 0) {
+    return items.map(() => 0);
   }
 
-  // Direct POS sales without legacy delivery status: treated as collected in full unless partial deposit was explicitly recorded
-  if (hasExplicitDeposit && deposit < total) {
-    const collected = Math.min(total, deposit);
-    return { total, collected, remaining: Math.max(0, total - collected), hasLegacyPaymentTracking: true };
+  const lineTotals = items.map((it) => {
+    const qty = Math.max(1, Number(it.quantity) || 1);
+    const price = Math.max(0, Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0);
+    return Math.max(0, Math.round(Number(it.lineTotal ?? qty * price) || 0));
+  });
+
+  const sumLines = lineTotals.reduce((s, v) => s + v, 0);
+  if (sumLines <= 0) {
+    return items.map(() => 0);
   }
 
-  return { total, collected: total, remaining: 0, hasLegacyPaymentTracking: hasExplicitDeposit };
+  // If no order-level discount and line totals already match targetTotal, return directly
+  if (sumLines === targetTotal) {
+    return lineTotals;
+  }
+
+  // Largest Remainder allocation: exact_i = (lineTotal_i * targetTotal) / sumLines
+  const exacts = lineTotals.map((lt) => (lt * targetTotal) / sumLines);
+  const floors = exacts.map((v) => Math.floor(v));
+  const floorSum = floors.reduce((s, v) => s + v, 0);
+  let remainder = targetTotal - floorSum;
+
+  const ranked = exacts
+    .map((val, idx) => ({ idx, frac: val - floors[idx] }))
+    .sort((a, b) => {
+      const diff = b.frac - a.frac;
+      if (Math.abs(diff) > 1e-12) return diff;
+      return a.idx - b.idx; // Stable deterministic tie-break by line index
+    });
+
+  const allocated = [...floors];
+  for (let i = 0; i < ranked.length && remainder > 0; i++) {
+    allocated[ranked[i].idx] += 1;
+    remainder -= 1;
+  }
+
+  return allocated;
 }
 
 export const ORDER_STATUS_LABELS: Record<string, string> = {
@@ -340,7 +410,7 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
     quantity: totalQty,
     unitPrice: items[0]?.unitPrice || 0,
     deposit,
-    remaining: payment.remaining,
+    remaining: payment.remaining ?? undefined,
     status,
   };
 }

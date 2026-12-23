@@ -479,7 +479,7 @@ class MunKekApp {
         break;
       }
       case 'orders': {
-        const orders = new OrdersPage(viewport, (p, arg) => this.navigateTo(p as PageId, arg));
+        const orders = new OrdersPage(viewport, (p, arg) => this.navigateTo(p as PageId, arg), this.currentPageParam);
         await orders.render();
         break;
       }

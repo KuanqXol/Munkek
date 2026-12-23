@@ -30,9 +30,23 @@ export class OrdersPage {
 
   private activePeriodQuick: 'all' | 'today' | '7days' | 'month' | 'custom' = 'all';
 
-  constructor(container: HTMLElement, onNavigate: (page: string, param?: string) => void) {
+  constructor(
+    container: HTMLElement,
+    onNavigate: (page: string, param?: string) => void,
+    initialPeriodParam?: string
+  ) {
     this.container = container;
     this.onNavigate = onNavigate;
+    if (initialPeriodParam && initialPeriodParam.startsWith('range:')) {
+      const parts = initialPeriodParam.slice('range:'.length).split('|');
+      const start = (parts[0] || '').trim();
+      const end = (parts[1] || '').trim();
+      if (start || end) {
+        this.currentFilters.startDate = start;
+        this.currentFilters.endDate = end;
+        this.activePeriodQuick = 'custom';
+      }
+    }
   }
 
   public async render(): Promise<void> {
@@ -398,8 +412,8 @@ export class OrdersPage {
               : ''
           }
           ${
-            payment.remaining > 0 && !isCancelled
-              ? `<div class="order-remaining-sub tabular-num">Còn thu: ${formatCurrency(payment.remaining)}</div>`
+            payment.hasRecordedDeposit && payment.remaining !== null && payment.remaining > 0 && !isCancelled
+              ? `<div class="order-remaining-sub tabular-num">Cọc: ${formatCurrency(payment.recordedDeposit)} • Còn: ${formatCurrency(payment.remaining)}</div>`
               : ''
           }
           ${isCancelled ? `<div class="order-cancelled-sub">Đã hủy</div>` : ''}

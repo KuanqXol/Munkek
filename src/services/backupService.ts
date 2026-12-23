@@ -58,9 +58,9 @@ class BackupService {
       'Hình thức giảm giá',
       'Tiền giảm (VNĐ)',
       'Lý do giảm giá',
-      'Tổng thanh toán (VNĐ)',
-      'Đã thu (VNĐ)',
-      'Còn lại phải thu (VNĐ)',
+      'Giá trị đơn sau giảm (VNĐ)',
+      'Tiền cọc đã ghi (VNĐ)',
+      'Còn lại theo cọc (VNĐ)',
       'Ngày hẹn giao',
       'Trạng thái',
       'Ghi chú',
@@ -99,8 +99,8 @@ class BackupService {
         discountAmount,
         this.escapeCsvCell(String(order.discountNote || '')),
         payment.total,
-        payment.collected,
-        payment.remaining,
+        payment.hasRecordedDeposit ? payment.recordedDeposit : '',
+        payment.remaining !== null ? payment.remaining : '',
         this.escapeCsvCell(order.deliveryDate ? formatDate(order.deliveryDate) : ''),
         this.escapeCsvCell(statusText),
         this.escapeCsvCell(order.note || ''),
@@ -113,27 +113,31 @@ class BackupService {
   }
 
   /**
-   * Export all orders to CSV
+   * Export a specific period/subset of orders to CSV (UTF-8 BOM)
    */
-  public async exportCsv(): Promise<BackupResult> {
+  public async exportOrdersCsvForPeriod(
+    orders: Order[],
+    periodFileSlug?: string
+  ): Promise<BackupResult> {
     try {
-      const orders = await orderService.getAllOrders();
-      if (orders.length === 0) {
+      if (!orders || orders.length === 0) {
         return {
           success: false,
-          message: 'Chưa có đơn hàng nào để xuất file Excel.',
+          message: 'Không có đơn hàng nào trong kỳ để xuất CSV.',
+          count: 0,
         };
       }
 
       const csvContent = this.generateOrdersCsvContent(orders);
-      const defaultFilename = `MunKek_DonHang_${getTodayString()}.csv`;
+      const safeSlug = (periodFileSlug || getTodayString()).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const defaultFilename = `MunKek_DonHang_${safeSlug}.csv`;
 
       if (isTauriEnvironment()) {
         const { save } = await import('@tauri-apps/plugin-dialog');
         const { writeTextFile } = await import('@tauri-apps/plugin-fs');
 
         const selectedPath = await save({
-          title: 'Lưu file danh sách đơn hàng Excel/CSV',
+          title: 'Lưu danh sách đơn trong kỳ (CSV/Excel)',
           defaultPath: defaultFilename,
           filters: [{ name: 'File CSV (Excel)', extensions: ['csv'] }],
         });
@@ -145,32 +149,48 @@ class BackupService {
         await writeTextFile(selectedPath, csvContent);
         return {
           success: true,
-          message: `Đã xuất ${orders.length} đơn hàng ra file Excel thành công!`,
+          message: `Đã xuất ${orders.length} đơn hàng trong kỳ ra file CSV.`,
           filePath: selectedPath,
-        };
-      } else {
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = defaultFilename;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-
-        return {
-          success: true,
-          message: `Đã tải xuống file Excel chứa ${orders.length} đơn hàng.`,
-          filePath: defaultFilename,
+          count: orders.length,
         };
       }
+
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = defaultFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+
+      return {
+        success: true,
+        message: `Đã xuất ${orders.length} đơn hàng trong kỳ ra file CSV.`,
+        filePath: defaultFilename,
+        count: orders.length,
+      };
     } catch (err) {
       return {
         success: false,
         message: `Xuất file thất bại: ${err instanceof Error ? err.message : String(err)}`,
       };
     }
+  }
+
+  /**
+   * Export all orders to CSV
+   */
+  public async exportCsv(): Promise<BackupResult> {
+    const orders = await orderService.getAllOrders();
+    if (orders.length === 0) {
+      return {
+        success: false,
+        message: 'Chưa có đơn hàng nào để xuất file Excel.',
+      };
+    }
+    return this.exportOrdersCsvForPeriod(orders, `ToanBo_${getTodayString()}`);
   }
 
   /**

@@ -250,7 +250,7 @@ describe('Ledger Editing, Sale Timestamp Independence & Payment Consistency', ()
     assert.equal(pay.remaining, 50000);
   });
 
-  test('direct POS order without legacy status counts as collected in full consistently across detail/CSV/analytics', () => {
+  test('direct POS order without recorded deposit does not fabricate paid-in-full and CSV leaves deposit blank', () => {
     const posOrder = normalizeOrder({
       id: 'ORD-0099',
       orderDate: '2026-12-23',
@@ -264,14 +264,15 @@ describe('Ledger Editing, Sale Timestamp Independence & Payment Consistency', ()
 
     const pay = getOrderPaymentSummary(posOrder);
     assert.equal(pay.total, 300000);
-    assert.equal(pay.collected, 300000);
-    assert.equal(pay.remaining, 0);
-    assert.equal(posOrder.remaining, 0);
+    assert.equal(pay.hasRecordedDeposit, false);
+    assert.equal(pay.recordedDeposit, 0);
+    assert.equal(pay.remaining, null);
+    assert.equal(posOrder.remaining, undefined);
 
     const csv = backupService.generateOrdersCsvContent([posOrder]);
     assert.ok(csv.includes('23/12/2026 • 14:35'));
     assert.ok(csv.includes(UNNAMED_CUSTOMER_LABEL));
-    assert.ok(csv.includes(',300000,300000,0,'));
+    assert.ok(csv.includes(',300000,,,'));
   });
 
   test('editing an order updates soldAt, customer, item price/qty, discount while preserving createdAt', async () => {

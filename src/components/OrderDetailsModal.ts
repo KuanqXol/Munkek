@@ -36,7 +36,7 @@ export function showOrderDetailsModal(
   const totalQuantity = order.quantity || items.reduce((sum, it) => sum + (it.quantity || 1), 0);
 
   const hasExtraTracking = Boolean(
-    order.deliveryDate || order.status || order.deposit !== undefined || payment.remaining > 0
+    order.deliveryDate || order.status || payment.hasRecordedDeposit
   );
   const statusLabel = order.status ? ORDER_STATUS_LABELS[order.status] || order.status : '';
   const statusBadge = order.status ? ORDER_STATUS_BADGE_CLASSES[order.status] || 'badge-neutral' : '';
@@ -179,22 +179,22 @@ export function showOrderDetailsModal(
           }
 
           <div class="detail-finance-total">
-            <span>Tổng thanh toán:</span>
+            <span>Giá trị đơn sau giảm:</span>
             <span class="tabular-num" style="color: var(--primary);">${formatCurrency(payment.total)}</span>
           </div>
 
           ${
-            hasExtraTracking
+            payment.hasRecordedDeposit
               ? `
             <div class="detail-finance-row" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-color);">
-              <span style="color: var(--text-muted);">Đã thu:</span>
-              <span class="tabular-num" style="color: var(--success); font-weight: 700;">${formatCurrency(payment.collected)}</span>
+              <span style="color: var(--text-muted);">Tiền cọc đã ghi:</span>
+              <span class="tabular-num" style="color: var(--success); font-weight: 700;">${formatCurrency(payment.recordedDeposit)}</span>
             </div>
             ${
-              payment.remaining > 0
+              payment.remaining !== null && payment.remaining > 0
                 ? `
               <div class="detail-finance-row" style="font-weight: 700; color: var(--warning);">
-                <span>Còn lại phải thu:</span>
+                <span>Còn lại theo cọc:</span>
                 <span class="tabular-num">${formatCurrency(payment.remaining)}</span>
               </div>
             `
@@ -303,7 +303,9 @@ export function showOrderDetailsModal(
       order.discountAmount > 0 ? `Tạm tính: ${formatCurrency(order.subtotal)}` : '',
       order.discountAmount > 0 ? `Giảm giá: -${formatCurrency(order.discountAmount)}` : '',
       `Tổng thanh toán: ${formatCurrency(payment.total)}`,
-      payment.remaining > 0 ? `Đã thu: ${formatCurrency(payment.collected)} | Còn lại: ${formatCurrency(payment.remaining)}` : '',
+      payment.hasRecordedDeposit
+        ? `Tiền cọc đã ghi: ${formatCurrency(payment.recordedDeposit)}${payment.remaining && payment.remaining > 0 ? ` | Còn lại theo cọc: ${formatCurrency(payment.remaining)}` : ''}`
+        : '',
       order.deliveryDate ? `Ngày hẹn giao: ${formatDate(order.deliveryDate)}` : '',
       order.note ? `Ghi chú: ${order.note}` : '',
     ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''));
