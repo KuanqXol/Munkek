@@ -1,11 +1,9 @@
-import { type Customer, DEFAULT_SEED_CUSTOMERS } from '../models/Customer.ts';
+import type { Customer } from '../models/Customer.ts';
 import { isTauriEnvironment, storageService } from './storageService.ts';
 import { removeVietnameseTones } from '../utils/formatters.ts';
 
 export const CUSTOMERS_FILE_NAME = 'customers.json';
 const LOCAL_STORAGE_CUSTOMERS_KEY = 'munkek_customers_data';
-
-export { DEFAULT_SEED_CUSTOMERS };
 
 class CustomerService {
   private customers: Customer[] = [];
@@ -41,7 +39,7 @@ class CustomerService {
     if (stored) {
       try {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           this.customers = parsed;
           this.isInitialized = true;
           return this.customers;
@@ -49,26 +47,7 @@ class CustomerService {
       } catch {}
     }
 
-    // Seed from ./data/customers.json if available
-    try {
-      const res = await fetch('./data/customers.json').catch(() => fetch('/data/customers.json'));
-      if (res && res.ok) {
-        const text = await res.text();
-        if (text && text.trim().startsWith('[')) {
-          const seed = JSON.parse(text);
-          if (Array.isArray(seed) && seed.length > 0) {
-            this.customers = seed;
-            localStorage.setItem(LOCAL_STORAGE_CUSTOMERS_KEY, JSON.stringify(seed));
-            this.isInitialized = true;
-            return this.customers;
-          }
-        }
-      }
-    } catch {}
-
-    // Fallback seed customers for browser preview
-    this.customers = [...DEFAULT_SEED_CUSTOMERS];
-    localStorage.setItem(LOCAL_STORAGE_CUSTOMERS_KEY, JSON.stringify(this.customers));
+    this.customers = [];
     this.isInitialized = true;
     return this.customers;
   }

@@ -1,7 +1,6 @@
 import { type AppConfig, DEFAULT_CONFIG } from '../models/Config.ts';
 import { type Product, normalizeProduct } from '../models/Product.ts';
 import { type Order, type OrdersDocument, CURRENT_SCHEMA_VERSION, normalizeOrder } from '../models/Order.ts';
-import { DEFAULT_SEED_CUSTOMERS } from '../models/Customer.ts';
 
 export const CONFIG_FILE_NAME = 'config.json';
 export const APP_CONFIG_FILE_NAME = 'munkek-config.json';
@@ -12,121 +11,6 @@ export const CUSTOMERS_FILE_NAME = 'customers.json';
 const LOCAL_STORAGE_CONFIG_KEY = 'munkek_app_config';
 const LOCAL_STORAGE_PRODUCTS_KEY = 'munkek_products_data';
 const LOCAL_STORAGE_ORDERS_KEY = 'munkek_orders_data';
-
-const DEFAULT_SEED_PRODUCTS: Product[] = [
-  {
-    id: 'BTT-01',
-    name: 'Thập cẩm gà quay vi cá',
-    type: 'baked',
-    eggCount: 2,
-    weight: 200,
-    unitPrice: 110000,
-    costPrice: 65000,
-    isAvailable: true,
-    description: 'Nhân thập cẩm truyền thống kết hợp gà quay, vi cá và 2 lòng đỏ trứng muối bùi béo.',
-  },
-  {
-    id: 'BTT-02',
-    name: 'Thập cẩm lạp xưởng ngũ hạt',
-    type: 'baked',
-    eggCount: 1,
-    weight: 180,
-    unitPrice: 90000,
-    costPrice: 52000,
-    isAvailable: true,
-    description: 'Lạp xưởng Mai Quế Lộ, hạt điều, hạt sen, hạt dưa, vừng rang thơm lừng.',
-  },
-  {
-    id: 'BTT-03',
-    name: 'Đậu xanh hạt sen',
-    type: 'baked',
-    eggCount: 1,
-    weight: 180,
-    unitPrice: 75000,
-    costPrice: 40000,
-    isAvailable: true,
-    description: 'Đậu xanh sên mịn màng, ngọt thanh, kèm hạt sen nguyên hạt và 1 trứng muối.',
-  },
-  {
-    id: 'BTT-04',
-    name: 'Khoai môn sữa dừa',
-    type: 'baked',
-    eggCount: 1,
-    weight: 180,
-    unitPrice: 75000,
-    costPrice: 42000,
-    isAvailable: true,
-    description: 'Khoai môn dẻo bùi thoang thoảng hương nước cốt dừa tự nhiên.',
-  },
-  {
-    id: 'BTT-05',
-    name: 'Trà xanh matcha đậu đỏ',
-    type: 'baked',
-    eggCount: 1,
-    weight: 180,
-    unitPrice: 80000,
-    costPrice: 45000,
-    isAvailable: true,
-    description: 'Bột trà xanh Nhật Bản thơm dịu bọc nhân đậu đỏ bùi ngọt.',
-  },
-  {
-    id: 'BTT-06',
-    name: 'Dẻo hạt sen lá dứa',
-    type: 'snowskin',
-    eggCount: 1,
-    weight: 200,
-    unitPrice: 70000,
-    costPrice: 38000,
-    isAvailable: true,
-    description: 'Vỏ dẻo mềm dẻo từ nếp cái hoa vàng, thoảng hương lá dứa thanh khiết.',
-  },
-  {
-    id: 'BTT-07',
-    name: 'Dẻo đậu xanh (Chay)',
-    type: 'snowskin',
-    eggCount: 0,
-    weight: 180,
-    unitPrice: 60000,
-    costPrice: 32000,
-    isAvailable: true,
-    description: 'Bánh dẻo chay thanh đạm, nhân đậu xanh nguyên chất không trứng.',
-  },
-  {
-    id: 'BOX-01',
-    name: 'Hộp quà 4 bánh Cao Cấp MunKek',
-    category: 'Vỏ hộp / Túi quà',
-    unit: 'hộp',
-    type: 'box',
-    eggCount: 0,
-    weight: 0,
-    unitPrice: 60000,
-    costPrice: 35000,
-    isAvailable: true,
-    description: 'Hộp cứng sang trọng kèm dao cắt và túi xách lịch sự biếu tặng.',
-  },
-  {
-    id: 'HOA-01',
-    name: 'Bó hoa hồng phấn giấy lụa',
-    category: 'Hoa',
-    unit: 'bó',
-    type: 'other',
-    unitPrice: 280000,
-    costPrice: 150000,
-    isAvailable: true,
-    description: 'Bó 15 cành hồng phấn phối lá bạc và giấy gói lụa kem.',
-  },
-  {
-    id: 'SON-01',
-    name: 'Son lì Đỏ Mận Velvet',
-    category: 'Son',
-    unit: 'thỏi',
-    type: 'other',
-    unitPrice: 320000,
-    costPrice: 190000,
-    isAvailable: true,
-    description: 'Chất son mịn lì lâu trôi, tông đỏ mận tôn da.',
-  },
-];
 
 export type StorageStatus = 'READY' | 'NEEDS_SETUP' | 'UNAVAILABLE' | 'ERROR';
 
@@ -395,13 +279,13 @@ class StorageService {
     // Check products.json
     const productsPath = await join(dataDir, PRODUCTS_FILE_NAME);
     if (!(await exists(productsPath))) {
-      await writeTextFile(productsPath, JSON.stringify(DEFAULT_SEED_PRODUCTS, null, 2));
+      await writeTextFile(productsPath, '[]');
     }
 
     // Check customers.json
     const customersPath = await join(dataDir, CUSTOMERS_FILE_NAME);
     if (!(await exists(customersPath))) {
-      await writeTextFile(customersPath, JSON.stringify(DEFAULT_SEED_CUSTOMERS, null, 2));
+      await writeTextFile(customersPath, '[]');
     }
 
     // Check orders.json
@@ -454,29 +338,13 @@ class StorageService {
     if (stored) {
       try {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           return parsed.map((p, idx) => normalizeProduct(p as Record<string, unknown>, idx));
         }
       } catch {}
     }
 
-    try {
-      const res = await fetch('./data/products.json').catch(() => fetch('/data/products.json'));
-      if (res && res.ok) {
-        const text = await res.text();
-        if (text && text.trim().startsWith('[')) {
-          const seed = JSON.parse(text);
-          if (Array.isArray(seed) && seed.length > 0) {
-            localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(seed));
-            return seed.map((p: Record<string, unknown>, idx: number) => normalizeProduct(p, idx));
-          }
-        }
-      }
-    } catch {}
-
-    // Fallback seed products for browser preview
-    localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(DEFAULT_SEED_PRODUCTS));
-    return DEFAULT_SEED_PRODUCTS;
+    return [];
   }
 
   /**
@@ -552,27 +420,13 @@ class StorageService {
     if (stored) {
       try {
         const parsed = JSON.parse(stored);
-        const list = Array.isArray(parsed) ? parsed : parsed.orders || [];
-        if (list.length > 0) {
+        const list = Array.isArray(parsed) ? parsed : parsed?.orders;
+        if (Array.isArray(list)) {
           return list.map((o: Record<string, unknown>, idx: number) => normalizeOrder(o, idx));
         }
       } catch {}
     }
 
-    try {
-      const res = await fetch('./data/orders.json').catch(() => fetch('/data/orders.json'));
-      if (res && res.ok) {
-        const text = await res.text();
-        if (text && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
-          const seed = JSON.parse(text);
-          const list = Array.isArray(seed) ? seed : seed.orders || [];
-          if (list.length > 0) {
-            localStorage.setItem(LOCAL_STORAGE_ORDERS_KEY, JSON.stringify(seed));
-            return list.map((o: Record<string, unknown>, idx: number) => normalizeOrder(o, idx));
-          }
-        }
-      }
-    } catch {}
     return [];
   }
 

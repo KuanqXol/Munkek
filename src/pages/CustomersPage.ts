@@ -414,7 +414,7 @@ export class CustomersPage {
                 type="text"
                 id="cust-name"
                 class="form-control"
-                placeholder="Ví dụ: Chị Mai (Hàng xóm), Anh Tuấn Techcom..."
+                placeholder="Nhập tên khách hàng"
                 value="${existing ? escapeHtml(existing.name) : ''}"
                 required
                 autofocus
