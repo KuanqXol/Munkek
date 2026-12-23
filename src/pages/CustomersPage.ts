@@ -177,7 +177,7 @@ export class CustomersPage {
     }
 
     container.innerHTML = `
-      <div class="card" style="padding: 0; overflow: hidden; border: 1px solid var(--border-color); border-radius: var(--radius-md);">
+      <div class="table-container">
         <table class="data-table">
           <thead>
             <tr>
@@ -186,7 +186,7 @@ export class CustomersPage {
               <th>Địa chỉ nhận bánh</th>
               <th style="text-align: right; width: 150px;">Tổng chi tiêu</th>
               <th style="width: 180px;">Ghi chú / Sở thích</th>
-              <th style="text-align: right; width: 220px;">Thao tác</th>
+              <th class="col-actions col-actions-sticky">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -257,16 +257,18 @@ export class CustomersPage {
             ${c.note ? escapeHtml(c.note) : '-'}
           </div>
         </td>
-        <td style="text-align: right; white-space: nowrap;">
-          <button class="btn btn-secondary btn-sm btn-cust-new-order" data-id="${escapeHtml(c.id)}" title="Tạo đơn hàng cho khách này" style="color: var(--primary); font-weight: 600;">
-            ${icons.plus} <span>Tạo đơn</span>
-          </button>
-          <button class="btn btn-secondary btn-sm btn-cust-edit" data-id="${escapeHtml(c.id)}" title="Sửa thông tin khách">
-            ${icons.edit}
-          </button>
-          <button class="btn btn-secondary btn-sm btn-cust-delete" data-id="${escapeHtml(c.id)}" style="color: #dc2626;" title="Xóa khách hàng">
-            ${icons.trash}
-          </button>
+        <td class="col-actions col-actions-sticky">
+          <div class="row-actions">
+            <button class="btn btn-secondary btn-sm btn-cust-new-order" data-id="${escapeHtml(c.id)}" type="button" title="Tạo đơn hàng cho khách này" style="color: var(--primary); font-weight: 600;">
+              ${icons.plus} <span>Tạo đơn</span>
+            </button>
+            <button class="btn btn-secondary btn-sm btn-cust-edit" data-id="${escapeHtml(c.id)}" type="button" title="Sửa thông tin khách">
+              Sửa
+            </button>
+            <button class="btn btn-secondary btn-sm btn-icon-danger btn-cust-delete" data-id="${escapeHtml(c.id)}" type="button" aria-label="Xóa khách hàng ${escapeHtml(c.name)}">
+              ${icons.trash} <span>Xóa</span>
+            </button>
+          </div>
         </td>
       </tr>
     `;
@@ -366,7 +368,7 @@ export class CustomersPage {
 
         const confirmed = await showConfirmModal({
           title: `Xác nhận xóa khách hàng`,
-          message: `Bạn có chắc muốn xóa khách hàng "${cust.name}" khỏi danh bạ? Dữ liệu lịch sử các đơn hàng trước đây vẫn được bảo toàn nguyên vẹn.`,
+          message: `Bạn có chắc muốn xóa khách hàng "${escapeHtml(cust.name)}" khỏi danh bạ? Dữ liệu lịch sử các đơn hàng trước đây vẫn được bảo toàn nguyên vẹn.`,
           confirmText: 'Xóa khách hàng',
           cancelText: 'Giữ lại',
           isDanger: true,

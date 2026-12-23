@@ -727,6 +727,21 @@ summary:focus-visible,
   white-space: nowrap;
 }
 
+.data-table .col-actions-sticky {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 1;
+  box-shadow: -1px 0 var(--border-light);
+}
+
+.data-table tbody .col-actions-sticky {
+  background-color: var(--bg-card);
+}
+
+.data-table tbody tr:hover .col-actions-sticky {
+  background-color: var(--bg-card-hover);
+}
+
 .row-actions {
   display: inline-flex;
   align-items: center;

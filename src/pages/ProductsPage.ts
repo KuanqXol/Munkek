@@ -166,7 +166,7 @@ export class ProductsPage {
               <th style="width: 78px;">Đơn vị</th>
               <th class="col-num" style="width: 130px;">Giá bán</th>
               <th style="text-align: center; width: 96px;">Hiển thị</th>
-              <th class="col-actions" style="width: 118px;">Thao tác</th>
+              <th class="col-actions col-actions-sticky" style="width: 128px;">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -236,13 +236,13 @@ export class ProductsPage {
             ${isVisible ? 'Đang bán' : 'Đang ẩn'}
           </button>
         </td>
-        <td class="col-actions">
+        <td class="col-actions col-actions-sticky">
           <div class="row-actions">
             <button class="btn btn-secondary btn-sm btn-product-edit" data-id="${escapeHtml(p.id)}" type="button" title="Sửa sản phẩm">
               Sửa
             </button>
-            <button class="btn btn-secondary btn-sm btn-icon-danger btn-product-delete" data-id="${escapeHtml(p.id)}" type="button" title="Xóa sản phẩm" aria-label="Xóa sản phẩm">
-              ${icons.trash}
+            <button class="btn btn-secondary btn-sm btn-icon-danger btn-product-delete" data-id="${escapeHtml(p.id)}" type="button" aria-label="Xóa sản phẩm ${escapeHtml(p.name)}">
+              ${icons.trash} <span>Xóa</span>
             </button>
           </div>
         </td>
@@ -291,8 +291,8 @@ export class ProductsPage {
         if (!product) return;
 
         const confirmed = await showConfirmModal({
-          title: `Xác nhận xóa "${product.name}"`,
-          message: `Bạn có chắc muốn xóa sản phẩm "${product.name}" (Mã: ${product.id}) khỏi danh mục? Các đơn đã lưu trước đó vẫn giữ nguyên thông tin sản phẩm lúc bán.`,
+          title: `Xác nhận xóa "${escapeHtml(product.name)}"`,
+          message: `Bạn có chắc muốn xóa sản phẩm "${escapeHtml(product.name)}" (Mã: ${escapeHtml(product.id)}) khỏi danh mục? Các đơn đã lưu trước đó vẫn giữ nguyên thông tin sản phẩm lúc bán.`,
           confirmText: 'Xóa sản phẩm',
           cancelText: 'Hủy',
           isDanger: true,
