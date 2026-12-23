@@ -2037,40 +2037,31 @@ summary:focus-visible,
 }
 
 /* =========================================================
-   ANALYTICS PAGE
+   ANALYTICS PAGE (SHOPIFY ANALYTICS + ONS CHARTS + CARBON TABLE)
    ========================================================= */
 .analytics-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 
-.analytics-header {
-  display: flex;
+.analytics-toolbar {
   justify-content: space-between;
-  align-items: flex-start;
+  margin-bottom: 0;
+}
+
+.analytics-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
-  gap: 12px;
-}
-
-.analytics-main-title {
-  font-size: 20px;
-  font-weight: 700;
-  color: var(--text-primary);
-  letter-spacing: -0.02em;
-}
-
-.analytics-subtitle {
-  font-size: 13px;
-  color: var(--text-muted);
-  margin-top: 2px;
 }
 
 .analytics-period-bar {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  background: var(--bg-card);
+  gap: 3px;
+  background: var(--bg-surface-muted);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   padding: 3px;
@@ -2086,11 +2077,12 @@ summary:focus-visible,
   font-size: 12.5px;
   font-weight: 600;
   cursor: pointer;
+  white-space: nowrap;
 }
 
 .period-btn:hover {
   color: var(--text-primary);
-  background: var(--bg-surface-muted);
+  background: var(--bg-card);
 }
 
 .period-btn.active {
@@ -2109,12 +2101,13 @@ summary:focus-visible,
   border-radius: var(--radius-sm);
 }
 
-.analytics-period-badge {
+.analytics-range-strip {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px;
-  padding: 9px 14px;
+  gap: 8px;
+  padding: 8px 14px;
   background: var(--bg-card);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
@@ -2122,14 +2115,105 @@ summary:focus-visible,
   color: var(--text-secondary);
 }
 
-.analytics-hero-grid,
+.analytics-range-strip .range-dates {
+  color: var(--text-muted);
+  margin-left: 4px;
+}
+
+.analytics-range-strip .range-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.analytics-error-card {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+}
+
+/* 3 Core KPI Cards */
+.analytics-kpi-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.kpi-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px 18px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kpi-card-primary {
+  border-top: 3px solid var(--primary);
+}
+
+.kpi-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.kpi-value {
+  font-size: 26px;
+  font-weight: 700;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.kpi-card-primary .kpi-value {
+  color: var(--primary);
+}
+
+.kpi-unit {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.kpi-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.kpi-link-row,
+.kpi-delta-row {
+  margin-top: 2px;
+}
+
+.kpi-delta {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+}
+
+.kpi-delta.is-up {
+  background: var(--success-bg);
+  color: var(--success);
+}
+
+.kpi-delta.is-down {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+/* Metric cards used on Customers page */
 .analytics-metrics-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
   gap: 14px;
 }
 
-.hero-kpi-card,
 .metric-card {
   background: var(--bg-card);
   border: 1px solid var(--border-color);
@@ -2138,22 +2222,9 @@ summary:focus-visible,
   box-shadow: var(--shadow-sm);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
-.hero-kpi-card.highlight-gold {
-  border-left: 4px solid var(--primary);
-  background: linear-gradient(135deg, #ffffff 70%, var(--primary-light) 100%);
-}
-
-.hero-kpi-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-
-.hero-kpi-title,
 .metric-title {
   font-size: 11.5px;
   font-weight: 700;
@@ -2162,38 +2233,19 @@ summary:focus-visible,
   letter-spacing: 0.03em;
 }
 
-.hero-kpi-badge {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: var(--radius-full);
-  background: var(--bg-surface-muted);
-  color: var(--text-secondary);
-  border: 1px solid var(--border-color);
-}
-
-.hero-kpi-amount,
 .metric-value {
   font-size: 24px;
   font-weight: 700;
   color: var(--primary);
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.02em;
 }
 
-.hero-kpi-footer,
 .metric-subtext {
   font-size: 12px;
   color: var(--text-muted);
 }
 
-.analytics-dashboard-cols {
-  display: grid;
-  grid-template-columns: 1.15fr 0.85fr;
-  gap: 18px;
-  align-items: start;
-}
-
+/* Panels */
 .analytics-panel {
   padding: 0;
   overflow: hidden;
@@ -2205,6 +2257,7 @@ summary:focus-visible,
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
 }
 
@@ -2215,57 +2268,207 @@ summary:focus-visible,
 }
 
 .panel-subtitle {
-  font-size: 12px;
+  font-size: 12.5px;
   color: var(--text-muted);
   margin-top: 2px;
 }
 
 .panel-body {
-  padding: 14px 16px;
+  padding: 16px;
 }
 
-.bestseller-item-card {
-  padding: 10px 12px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
-  background: var(--bg-card-hover);
-}
-
-.rank-badge {
-  display: inline-flex;
+/* Trend Bar Chart (Zero-baseline column chart) */
+.trend-controls {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  min-width: 28px;
-  height: 24px;
-  padding: 0 6px;
-  border-radius: var(--radius-full);
-  font-size: 11.5px;
-  font-weight: 700;
-  flex-shrink: 0;
+  gap: 8px;
 }
 
-.rank-1 {
-  background: var(--primary);
-  color: #ffffff;
-}
-
-.rank-2 {
-  background: var(--primary-light);
-  color: var(--primary);
-}
-
-.rank-3 {
-  background: var(--accent-light);
-  color: var(--accent);
-}
-
-.rank-other {
+.segmented-control {
+  display: inline-flex;
   background: var(--bg-surface-muted);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-btn {
+  padding: 5px 10px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
   color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: var(--bg-card);
+  color: var(--primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.trend-chart-wrap {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+
+.trend-y-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding-bottom: 24px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.trend-plot-area {
+  position: relative;
+  min-width: 0;
+}
+
+.trend-gridlines {
+  position: absolute;
+  inset: 0 0 24px 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.trend-gridline {
+  border-top: 1px dashed var(--border-color);
+  width: 100%;
+}
+
+.trend-gridline.is-zero {
+  border-top: 1.5px solid #c5b9ab;
+}
+
+.trend-bars-row {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  height: 196px;
+  z-index: 1;
+}
+
+.trend-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+}
+
+.trend-bar-track {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-top: 18px;
+}
+
+.trend-bar-fill {
+  position: relative;
+  width: min(36px, 78%);
+  background: var(--primary);
+  border-radius: 4px 4px 0 0;
+  transition: height 240ms ease, background-color var(--transition-fast);
+  cursor: default;
+}
+
+.trend-bar-fill:hover,
+.trend-bar-fill:focus-visible {
+  background: var(--primary-hover);
+}
+
+.trend-bar-fill.is-zero-bar {
+  height: 2px !important;
+  background: #d5cbc0;
+  border-radius: 1px;
+}
+
+.trend-bar-value {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.trend-x-label {
+  height: 24px;
+  line-height: 24px;
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-table-wrap {
+  margin-top: 14px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.table-total-row td {
+  background: var(--bg-surface-muted);
+  border-top: 1px solid var(--border-color);
+}
+
+/* Detail Grid: Product Table & Category Horizontal Bars */
+.analytics-detail-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.category-bars-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.category-bar-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.category-bar-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.category-bar-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.category-bar-meta {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 1px;
 }
 
 .meter-bar-track {
-  height: 6px;
+  height: 7px;
   background: var(--border-light);
   border-radius: var(--radius-full);
   overflow: hidden;
@@ -2275,26 +2478,54 @@ summary:focus-visible,
   height: 100%;
   background: var(--primary);
   border-radius: var(--radius-full);
-  transition: width 300ms ease;
+  transition: width 260ms ease;
 }
 
-.meter-bar-fill.gold-gradient {
-  background: linear-gradient(90deg, var(--primary), var(--accent));
+/* Secondary Notes (Recorded Deposit & Covered Gross Profit) */
+.analytics-secondary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
 }
 
-.vip-cust-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
-  border: 1px solid var(--border-light);
-  border-radius: var(--radius-sm);
+.secondary-info-card {
   background: var(--bg-card-hover);
+  padding: 14px 16px;
 }
 
-.vip-cust-row.top-vip {
-  border-color: var(--primary-border);
-  background: var(--primary-light);
+.secondary-info-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.secondary-info-value {
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin: 4px 0;
+}
+
+.secondary-info-value.is-profit {
+  color: var(--success);
+}
+
+.secondary-info-value.is-loss {
+  color: var(--danger);
+}
+
+.secondary-margin {
+  font-size: 13px;
+  font-weight: 600;
+  margin-left: 6px;
+}
+
+.secondary-info-note {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
 /* =========================================================
@@ -2633,8 +2864,20 @@ summary:focus-visible,
     padding: 4px 2px;
   }
 
-  .analytics-dashboard-cols {
+  .analytics-detail-grid {
     grid-template-columns: 1fr;
+  }
+
+  .analytics-kpi-3 {
+    gap: 10px;
+  }
+
+  .kpi-card {
+    padding: 13px 14px;
+  }
+
+  .kpi-value {
+    font-size: 21px;
   }
 
   .edit-cart-row {

@@ -1,7 +1,17 @@
-import { analyticsService, type AnalyticsPeriod, type AnalyticsReport } from '../services/analyticsService.ts';
+import {
+  analyticsService,
+  type AnalyticsPeriod,
+  type AnalyticsReport,
+  type CategoryAnalyticsRow,
+  type ProductAnalyticsRow,
+  type TrendBucket,
+} from '../services/analyticsService.ts';
 import { backupService } from '../services/backupService.ts';
 import { formatCurrency, escapeHtml } from '../utils/formatters.ts';
 import { toast } from '../components/Toast.ts';
+import { icons } from '../utils/icons.ts';
+
+type TrendMetric = 'revenue' | 'orders';
 
 export class AnalyticsPage {
   private container: HTMLElement;
@@ -10,9 +20,11 @@ export class AnalyticsPage {
   private currentPeriod: AnalyticsPeriod = 'month';
   private customStartDate = '';
   private customEndDate = '';
+  private trendMetric: TrendMetric = 'revenue';
+  private showTrendTable = false;
+  private showAllProducts = false;
 
   private report: AnalyticsReport | null = null;
-  private showAllProducts = false;
 
   constructor(container: HTMLElement, onNavigate: (page: string, param?: string) => void) {
     this.container = container;
@@ -30,7 +42,7 @@ export class AnalyticsPage {
       );
     } catch (err) {
       console.error('Lỗi khi tính toán báo cáo thống kê:', err);
-      toast.show('Lỗi', 'Không thể tạo báo cáo thống kê', 'error');
+      toast.show('Lỗi', 'Không thể tạo báo cáo thống kê.', 'error');
     }
 
     this.renderFullView();
@@ -39,10 +51,9 @@ export class AnalyticsPage {
   private renderSkeleton(): void {
     this.container.innerHTML = `
       <div class="analytics-page">
-        <div style="padding: 60px 20px; text-align: center; color: var(--text-muted);">
-          <div style="font-size: 36px; margin-bottom: 16px;">🥮</div>
-          <p style="font-weight: 700; font-size: 16px; color: var(--text-primary);">Đang tính toán số liệu kinh doanh MunKek...</p>
-          <p style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">Tổng hợp doanh thu, lượng bánh cần làm và danh sách khách hàng</p>
+        <div class="card empty-state">
+          <div class="empty-state-title">Đang tổng hợp số liệu...</div>
+          <p class="empty-state-desc">Đang đối chiếu đơn hàng theo kỳ báo cáo.</p>
         </div>
       </div>
     `;
@@ -51,292 +62,525 @@ export class AnalyticsPage {
   private renderFullView(): void {
     if (!this.report) return;
 
-    const o = this.report.overview;
-    const c = this.report.customers;
-    const p = this.report.products;
-    const f = this.report.finance;
+    const r = this.report;
+    const o = r.overview;
+    const isEmpty = !r.isInvalidRange && o.totalOrders === 0;
 
     this.container.innerHTML = `
       <div class="analytics-page">
-        <!-- Top Header & Controls -->
-        <header class="analytics-header">
-          <div>
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <h2 class="analytics-main-title" style="margin: 0;">
-                Thống kê Bán hàng
-              </h2>
-            </div>
-            <p class="analytics-subtitle">
-              Theo dõi số đơn, giá trị đơn đã ghi và số lượng theo sản phẩm hoặc nhóm hàng
-            </p>
+        <!-- Unified Carbon-style Period & Action Toolbar (Single Page Title lives in Top Bar) -->
+        <div class="filter-bar analytics-toolbar">
+          <div class="analytics-period-bar" role="tablist" aria-label="Chọn kỳ thống kê">
+            ${this.renderPeriodTab('today', 'Hôm nay')}
+            ${this.renderPeriodTab('7days', '7 ngày qua')}
+            ${this.renderPeriodTab('month', 'Tháng này')}
+            ${this.renderPeriodTab('last_month', 'Tháng trước')}
+            ${this.renderPeriodTab('year', 'Năm nay')}
+            ${this.renderPeriodTab('all', 'Toàn bộ')}
+            ${this.renderPeriodTab('custom', 'Tùy chọn')}
           </div>
 
-          <!-- Period Buttons & Export -->
-          <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-            <div class="analytics-period-bar">
-              <button class="period-btn ${this.currentPeriod === 'today' ? 'active' : ''}" data-period="today">
-                Hôm nay
-              </button>
-              <button class="period-btn ${this.currentPeriod === '7days' ? 'active' : ''}" data-period="7days">
-                7 ngày qua
-              </button>
-              <button class="period-btn ${this.currentPeriod === 'month' ? 'active' : ''}" data-period="month">
-                Tháng này
-              </button>
-              <button class="period-btn ${this.currentPeriod === 'last_month' ? 'active' : ''}" data-period="last_month">
-                Tháng trước
-              </button>
-              <button class="period-btn ${this.currentPeriod === 'year' ? 'active' : ''}" data-period="year">
-                Năm nay
-              </button>
-              <button class="period-btn ${this.currentPeriod === 'all' ? 'active' : ''}" data-period="all">
-                Toàn bộ
-              </button>
-              <button class="period-btn ${this.currentPeriod === 'custom' ? 'active' : ''}" data-period="custom">
-                Tùy chọn...
-              </button>
-            </div>
-
-            <button class="btn btn-secondary btn-sm" id="btn-export-analytics-csv" title="Xuất báo cáo doanh thu ra file Excel">
-              📥 <span>Xuất Excel</span>
+          <div class="analytics-toolbar-actions">
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              id="btn-view-period-orders"
+              ${r.isInvalidRange ? 'disabled' : ''}
+              title="Mở Sổ đơn hàng theo đúng kỳ đang xem"
+            >
+              ${icons.orders} <span>Xem đơn trong kỳ</span>
+            </button>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              id="btn-export-period-csv"
+              ${r.isInvalidRange || o.totalOrders === 0 ? 'disabled' : ''}
+              title="Xuất đúng các đơn hàng trong kỳ hiện tại ra file CSV/Excel"
+            >
+              ${icons.download} <span>Xuất đơn trong kỳ (CSV)</span>
             </button>
           </div>
-        </header>
+        </div>
 
-        <!-- Custom Date Range Bar -->
-        <div class="analytics-custom-date-bar" id="analytics-custom-date-bar" style="${this.currentPeriod === 'custom' ? 'display: flex;' : 'display: none;'}">
-          <label style="font-size: 13px; font-weight: 600; color: var(--text-secondary);">Từ ngày:</label>
-          <input type="date" id="analytics-custom-start" class="form-control" style="width: 140px; padding: 6px 10px;" value="${this.customStartDate}" />
-          <label style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-left: 8px;">Đến ngày:</label>
-          <input type="date" id="analytics-custom-end" class="form-control" style="width: 140px; padding: 6px 10px;" value="${this.customEndDate}" />
-          <button class="btn btn-primary btn-sm" id="analytics-custom-apply" style="margin-left: 10px;">
-            Áp dụng khoảng ngày
+        <!-- Custom Date Range Picker -->
+        <div
+          class="analytics-custom-date-bar"
+          id="analytics-custom-date-bar"
+          style="${this.currentPeriod === 'custom' ? 'display: flex;' : 'display: none;'}"
+        >
+          <label for="analytics-custom-start" class="filter-inline-label">Từ ngày:</label>
+          <input
+            type="date"
+            id="analytics-custom-start"
+            class="form-control form-control-sm"
+            style="width: 142px;"
+            value="${escapeHtml(this.customStartDate)}"
+          />
+          <label for="analytics-custom-end" class="filter-inline-label" style="margin-left: 6px;">Đến ngày:</label>
+          <input
+            type="date"
+            id="analytics-custom-end"
+            class="form-control form-control-sm"
+            style="width: 142px;"
+            value="${escapeHtml(this.customEndDate)}"
+          />
+          <button type="button" class="btn btn-primary btn-sm" id="analytics-custom-apply">
+            Áp dụng
           </button>
         </div>
 
-        <!-- Period Info Banner -->
-        <div class="analytics-period-badge">
-          <span>Kỳ báo cáo: <strong>${escapeHtml(this.report.periodLabel)}</strong></span>
-          <span>• Số đơn đã ghi: <strong>${o.totalOrders}</strong> đơn</span>
-          <span>• Sản lượng: <strong>${escapeHtml(this.formatUnitSummary(o.quantityByUnit, o.totalItemsSold))}</strong></span>
-          ${o.ordersToday > 0 ? `<span style="color: var(--success); font-weight: 700;">• Hôm nay có ${o.ordersToday} đơn</span>` : ''}
+        <!-- Active Range Strip -->
+        <div class="analytics-range-strip">
+          <span>
+            Phạm vi báo cáo: <strong>${escapeHtml(r.periodLabel)}</strong>
+            <span class="range-dates">(${escapeHtml(r.dateRangeDisplay)})</span>
+          </span>
+          <span class="range-note">Tính cả hai đầu ngày • Loại trừ đơn đã hủy</span>
         </div>
 
-        <!-- ====================================================
-             1. BỐN THẺ CHỈ SỐ VÀNG VỀ DÒNG TIỀN & DOANH THU
-             ==================================================== -->
-        <div class="analytics-hero-grid">
-          <!-- Card 1: Doanh thu thực tế (Net) -->
-          <div class="hero-kpi-card highlight-gold">
-            <div class="hero-kpi-header">
-              <span class="hero-kpi-title">DOANH THU THỰC NHẬN</span>
-              <span class="hero-kpi-badge">💰 Tiền đơn</span>
-            </div>
-            <div class="hero-kpi-amount">${formatCurrency(o.totalFinalValue)}</div>
-            <div class="hero-kpi-footer">
-              ${
-                o.totalDiscountAmount > 0
-                  ? `<span style="color: #b91c1c; font-weight: 700;">Đã giảm giá: -${formatCurrency(o.totalDiscountAmount)}</span>`
-                  : `<span style="color: var(--text-muted);">Không áp dụng giảm giá</span>`
-              }
-            </div>
-          </div>
-
-          <!-- Card 2: Tiền đã thu về tay -->
-          <div class="hero-kpi-card" style="border-left: 4px solid #16a34a;">
-            <div class="hero-kpi-header">
-              <span class="hero-kpi-title">TIỀN ĐÃ THU VỀ</span>
-              <span class="hero-kpi-badge" style="background: #f0fdf4; color: #15803d; border-color: #bbf7d0;">💵 Cầm chắc</span>
-            </div>
-            <div class="hero-kpi-amount" style="color: #15803d;">${formatCurrency(o.totalCollected)}</div>
-            <div class="hero-kpi-footer">
-              <span>Tiền cọc & đơn đã thanh toán xong</span>
-            </div>
-          </div>
-
-          <!-- Card 3: Còn nợ chưa thu (Phải thu khi giao) -->
-          <div class="hero-kpi-card" style="border-left: 4px solid ${o.totalRemaining > 0 ? '#ea580c' : '#10b981'};">
-            <div class="hero-kpi-header">
-              <span class="hero-kpi-title">CÒN NỢ CHƯA THU</span>
-              <span class="hero-kpi-badge" style="${o.totalRemaining > 0 ? 'background: #fff7ed; color: #c2410c; border-color: #fed7aa;' : 'background: #f0fdf4; color: #15803d; border-color: #bbf7d0;'}">
-                ${o.totalRemaining > 0 ? '⏳ Thu khi giao' : '✓ Thu đủ 100%'}
-              </span>
-            </div>
-            <div class="hero-kpi-amount" style="color: ${o.totalRemaining > 0 ? '#c2410c' : '#15803d'};">
-              ${formatCurrency(o.totalRemaining)}
-            </div>
-            <div class="hero-kpi-footer">
-              ${
-                o.totalRemaining > 0
-                  ? `<span style="color: #c2410c; font-weight: 700;">⚠️ Cần nhắc khách thanh toán khi giao bánh</span>`
-                  : `<span style="color: #15803d; font-weight: 600;">Không có đơn nào nợ tiền</span>`
-              }
-            </div>
-          </div>
-
-          <!-- Card 4: Tổng số lượng đã bán theo đơn vị -->
-          <div class="hero-kpi-card" style="border-left: 4px solid var(--primary);">
-            <div class="hero-kpi-header">
-              <span class="hero-kpi-title">SỐ LƯỢNG ĐÃ BÁN</span>
-              <span class="hero-kpi-badge">Theo đơn vị</span>
-            </div>
-            <div class="hero-kpi-amount" style="color: var(--primary); font-size: 22px;">
-              ${escapeHtml(this.formatUnitSummary(o.quantityByUnit, o.totalItemsSold))}
-            </div>
-            <div class="hero-kpi-footer">
-              <span>Từ <strong>${o.totalOrders}</strong> đơn • TB <strong>${o.avgItemsPerOrder}</strong> món/đơn</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Optional Profit Ribbon (Only shown if user entered costPrice) -->
         ${
-          f.hasCostData
-            ? `
-          <div style="background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: var(--radius-sm); padding: 12px 18px; margin-top: 16px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
-            <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 18px;">💡</span>
-              <span style="font-size: 13px; color: #166534; font-weight: 600;">
-                Ước tính lợi nhuận gộp trong kỳ: <strong style="font-size: 15px; color: #15803d;">${formatCurrency(f.estimatedGrossProfit)}</strong>
-                ${f.grossMarginPercent !== null ? `<span class="badge badge-completed" style="margin-left: 8px; font-weight: 800;">Lãi: ${f.grossMarginPercent}%</span>` : ''}
-              </span>
-            </div>
-            <div style="font-size: 12px; color: #15803d;">
-              Doanh thu thực ${formatCurrency(o.totalFinalValue)} - Tiền vốn bánh ${formatCurrency(f.totalCost)}
-            </div>
-          </div>
-        `
-            : ''
+          r.isInvalidRange
+            ? this.renderInvalidRangeState(r.rangeError || 'Khoảng ngày không hợp lệ.')
+            : isEmpty
+              ? this.renderEmptyPeriodState(r)
+              : this.renderPopulatedReport(r)
         }
-
-        <!-- ====================================================
-             2. NỘI DUNG CHÍNH: 2 CỘT CÂN ĐỐI & THỰC DỤNG
-             ==================================================== -->
-        <div class="analytics-dashboard-cols" style="margin-top: 24px;">
-
-          <!-- CỘT TRÁI: BẢNG KÊ SẢN PHẨM & NHÓM HÀNG ĐÃ BÁN -->
-          <div style="display: flex; flex-direction: column; gap: 20px;">
-            <div class="card analytics-panel">
-              <div class="panel-header">
-                <div>
-                  <h3 class="panel-title">Thống kê theo Sản phẩm</h3>
-                  <p class="panel-subtitle">Số lượng và doanh số bán ra theo từng sản phẩm và đơn vị</p>
-                </div>
-                <div style="display: flex; gap: 4px;">
-                  <button class="btn btn-secondary btn-sm ${!this.showAllProducts ? 'active' : ''}" id="btn-toggle-top-prods" type="button" style="font-size: 11px; padding: 3px 10px;">
-                    Top 5
-                  </button>
-                  <button class="btn btn-secondary btn-sm ${this.showAllProducts ? 'active' : ''}" id="btn-toggle-all-prods" type="button" style="font-size: 11px; padding: 3px 10px;">
-                    Tất cả (${p.bestSellersByQty.length})
-                  </button>
-                </div>
-              </div>
-
-              <div class="panel-body">
-                ${this.renderProductBreakdown(p.bestSellersByQty, o.totalItemsSold)}
-              </div>
-            </div>
-
-            <div class="card analytics-panel">
-              <div class="panel-header">
-                <div>
-                  <h3 class="panel-title">Thống kê theo Nhóm hàng</h3>
-                  <p class="panel-subtitle">Gom số lượng theo đơn vị và giá trị bán của từng nhóm hàng</p>
-                </div>
-              </div>
-              <div class="panel-body">
-                ${this.renderCategoryBreakdown(p.byCategory)}
-              </div>
-            </div>
-          </div>
-
-          <!-- CỘT PHẢI: KHÁCH HÀNG VIP & TIẾN ĐỘ ĐƠN HÀNG -->
-          <div style="display: flex; flex-direction: column; gap: 20px;">
-
-            <!-- KHỐI 1: TOP KHÁCH HÀNG VIP -->
-            <div class="card analytics-panel">
-              <div class="panel-header">
-                <div>
-                  <h3 class="panel-title">👑 Top Khách Hàng Thân Thiết</h3>
-                  <p class="panel-subtitle">Khách ủng hộ tiệm bánh nhiều nhất trong kỳ</p>
-                </div>
-                <button class="btn btn-secondary btn-sm" id="btn-go-to-customers" style="font-size: 11px; padding: 4px 10px;">
-                  Danh bạ ➔
-                </button>
-              </div>
-
-              <div class="panel-body">
-                ${this.renderVipCustomers(c.topSpenders)}
-              </div>
-            </div>
-
-            <!-- KHỐI 2: TIẾN ĐỘ ĐƠN HÀNG & VẬN HÀNH -->
-            <div class="card analytics-panel">
-              <div class="panel-header">
-                <div>
-                  <h3 class="panel-title">📦 Tiến Độ Giao & Hoàn Tất Đơn</h3>
-                  <p class="panel-subtitle">Tình hình thực hiện các đơn bánh trong kỳ</p>
-                </div>
-                <span class="badge ${o.pendingOrdersCount === 0 ? 'badge-completed' : 'badge-pending'}" style="font-weight: 700;">
-                  ${o.pendingOrdersCount === 0 ? '✓ Đã xong hết' : `Còn ${o.pendingOrdersCount} đơn`}
-                </span>
-              </div>
-
-              <div class="panel-body">
-                <!-- Dual Progress Bar -->
-                <div style="height: 10px; background: #fee2e2; border-radius: 999px; overflow: hidden; display: flex; margin-bottom: 16px;">
-                  <div style="width: ${o.completionRate}%; background: #16a34a; transition: width 400ms ease;" title="Đã hoàn tất: ${o.completionRate}%"></div>
-                  <div style="width: ${100 - o.completionRate}%; background: #f97316; transition: width 400ms ease;" title="Chờ giao: ${100 - o.completionRate}%"></div>
-                </div>
-
-                <!-- Status Summary Rows -->
-                <div class="summary-list" style="display: flex; flex-direction: column; gap: 8px;">
-                  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
-                    <span style="display: flex; align-items: center; gap: 6px;">
-                      <span style="width: 10px; height: 10px; border-radius: 50%; background: #16a34a; display: inline-block;"></span>
-                      <span>Đã giao xong / Hoàn tất:</span>
-                    </span>
-                    <strong style="color: #15803d; font-size: 14px;">${o.completedOrdersCount} đơn (${o.completionRate}%)</strong>
-                  </div>
-
-                  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px;">
-                    <span style="display: flex; align-items: center; gap: 6px;">
-                      <span style="width: 10px; height: 10px; border-radius: 50%; background: #f97316; display: inline-block;"></span>
-                      <span>Đang làm / Chờ giao bánh:</span>
-                    </span>
-                    <strong style="color: #c2410c; font-size: 14px;">${o.pendingOrdersCount} đơn (${100 - o.completionRate}%)</strong>
-                  </div>
-
-                  <div style="display: flex; justify-content: space-between; align-items: center; font-size: 13px; border-top: 1px dashed var(--border-color); padding-top: 8px; margin-top: 4px;">
-                    <span style="color: var(--text-muted);">Giá trị trung bình 1 đơn (AOV):</span>
-                    <strong>${formatCurrency(o.avgOrderValue)}</strong>
-                  </div>
-                </div>
-
-                ${
-                  o.pendingOrdersCount > 0
-                    ? `
-                  <div style="margin-top: 14px; padding: 10px 12px; background: #fff7ed; border-radius: var(--radius-sm); border: 1px solid #fed7aa; font-size: 12px; color: #9a3412; display: flex; align-items: center; gap: 8px;">
-                    <span style="font-size: 16px;">🔔</span>
-                    <span>Đang có <strong>${o.pendingOrdersCount} đơn bánh</strong> cần chuẩn bị và giao đúng hẹn cho khách.</span>
-                  </div>
-                `
-                    : ''
-                }
-              </div>
-            </div>
-
-          </div>
-        </div>
       </div>
     `;
 
     this.attachEvents();
   }
 
-  // ========================================================
-  // RENDER HELPERS
-  // ========================================================
+  private renderPeriodTab(period: AnalyticsPeriod, label: string): string {
+    const active = this.currentPeriod === period;
+    return `
+      <button
+        type="button"
+        role="tab"
+        aria-selected="${active}"
+        class="period-btn ${active ? 'active' : ''}"
+        data-period="${period}"
+      >
+        ${label}
+      </button>
+    `;
+  }
+
+  private renderInvalidRangeState(errorMessage: string): string {
+    return `
+      <div class="card empty-state analytics-error-card" role="alert">
+        <div class="empty-state-title" style="color: var(--danger);">Khoảng ngày không hợp lệ</div>
+        <p class="empty-state-desc">${escapeHtml(errorMessage)}</p>
+        <button type="button" class="btn btn-secondary btn-sm" id="btn-reset-to-all">
+          Xem toàn bộ dữ liệu
+        </button>
+      </div>
+    `;
+  }
+
+  private renderEmptyPeriodState(r: AnalyticsReport): string {
+    return `
+      <div class="card empty-state">
+        <div class="empty-state-icon">${icons.dashboard}</div>
+        <div class="empty-state-title">Chưa có đơn hàng nào trong kỳ</div>
+        <p class="empty-state-desc">
+          Không có đơn hợp lệ nào trong khoảng <strong>${escapeHtml(r.dateRangeDisplay)}</strong>.
+        </p>
+        <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap;">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-empty-view-all">
+            Xem toàn bộ
+          </button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btn-empty-create-order">
+            ${icons.plus} <span>Tạo đơn mới</span>
+          </button>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderPopulatedReport(r: AnalyticsReport): string {
+    const o = r.overview;
+    const p = r.products;
+    const f = r.finance;
+    const unitSummary = this.formatUnitSummary(o.quantityByUnit, o.totalItemsSold);
+
+    const revComparisonHtml =
+      r.comparison && r.comparison.revenueChangePercent !== null
+        ? `<span class="kpi-delta ${r.comparison.revenueChangePercent >= 0 ? 'is-up' : 'is-down'}">
+             ${r.comparison.revenueChangePercent >= 0 ? '+' : ''}${r.comparison.revenueChangePercent}% so với ${escapeHtml(r.comparison.previousRangeLabel)}
+           </span>`
+        : '';
+
+    const hasSecondaryNotes = o.ordersWithDepositCount > 0 || (f.hasCostData && f.estimatedGrossProfit !== null);
+
+    return `
+      <!-- 1. Three Core Reconcilable KPIs -->
+      <section class="analytics-kpi-3" aria-label="Chỉ số bán hàng chính">
+        <div class="kpi-card kpi-card-primary">
+          <div class="kpi-label">Giá trị đơn sau giảm</div>
+          <div class="kpi-value tabular-num">${formatCurrency(o.totalNetOrderValue)}</div>
+          <div class="kpi-meta">
+            ${
+              o.totalDiscountAmount > 0
+                ? `Tạm tính ${formatCurrency(o.totalGrossValue)} • Giảm ${formatCurrency(o.totalDiscountAmount)}`
+                : 'Không có khoản giảm giá trong kỳ'
+            }
+          </div>
+          ${revComparisonHtml ? `<div class="kpi-delta-row">${revComparisonHtml}</div>` : ''}
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Số đơn đã ghi</div>
+          <div class="kpi-value tabular-num">${o.totalOrders} <span class="kpi-unit">đơn</span></div>
+          <div class="kpi-meta">
+            Số lượng bán: <strong>${escapeHtml(unitSummary)}</strong>
+          </div>
+          <div class="kpi-link-row">
+            <button type="button" class="link-btn-sm" id="btn-kpi-open-orders">
+              Đối chiếu ${o.totalOrders} đơn trong kỳ →
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Trung bình mỗi đơn</div>
+          <div class="kpi-value tabular-num">${o.avgOrderValue !== null ? formatCurrency(o.avgOrderValue) : '—'}</div>
+          <div class="kpi-meta">
+            Trung bình <strong>${o.avgItemsPerOrder}</strong> sản phẩm / đơn
+            ${o.totalKnownCustomers > 0 ? ` • ${o.totalKnownCustomers} khách có tên` : ''}
+          </div>
+        </div>
+      </section>
+
+      <!-- 2. Sales Trend Bar Chart (Zero Baseline + Accessible Data Table) -->
+      <section class="card analytics-panel" aria-label="Xu hướng bán hàng theo thời gian">
+        <div class="panel-header">
+          <div>
+            <h3 class="panel-title">Xu hướng bán hàng (${escapeHtml(r.trendSeries.granularityLabel)})</h3>
+            <p class="panel-subtitle">
+              ${
+                this.trendMetric === 'revenue'
+                  ? 'Giá trị đơn sau giảm (VNĐ) theo từng mốc thời gian — trục gốc từ 0'
+                  : 'Số đơn đã ghi theo từng mốc thời gian — trục gốc từ 0'
+              }
+            </p>
+          </div>
+
+          <div class="trend-controls">
+            <div class="segmented-control" role="group" aria-label="Chọn chỉ số biểu đồ">
+              <button
+                type="button"
+                class="seg-btn ${this.trendMetric === 'revenue' ? 'active' : ''}"
+                data-trend-metric="revenue"
+              >
+                Giá trị đơn
+              </button>
+              <button
+                type="button"
+                class="seg-btn ${this.trendMetric === 'orders' ? 'active' : ''}"
+                data-trend-metric="orders"
+              >
+                Số đơn
+              </button>
+            </div>
+
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              id="btn-toggle-trend-table"
+              aria-expanded="${this.showTrendTable}"
+            >
+              ${this.showTrendTable ? 'Ẩn bảng số' : 'Xem bảng số'}
+            </button>
+          </div>
+        </div>
+
+        <div class="panel-body">
+          ${this.renderTrendChart(r.trendSeries.buckets)}
+          ${this.showTrendTable ? this.renderTrendDataTable(r.trendSeries.buckets, o.totalNetOrderValue, o.totalOrders) : ''}
+        </div>
+      </section>
+
+      <!-- 3. Product Breakdown Table & Category Horizontal Bar Comparison -->
+      <div class="analytics-detail-grid">
+        <!-- Left: Product Contribution Table (Ranked by Net Order Value) -->
+        <section class="card analytics-panel" aria-label="Chi tiết theo sản phẩm">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">Đóng góp theo sản phẩm</h3>
+              <p class="panel-subtitle">Xếp theo giá trị đơn sau giảm (đã phân bổ giảm giá cấp đơn)</p>
+            </div>
+            ${
+              p.itemsByRevenue.length > 8
+                ? `
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-toggle-all-prods">
+                ${this.showAllProducts ? 'Thu gọn (Top 8)' : `Xem tất cả (${p.itemsByRevenue.length})`}
+              </button>
+            `
+                : ''
+            }
+          </div>
+          <div class="panel-body" style="padding: 0;">
+            ${this.renderProductsTable(p.itemsByRevenue, o.totalNetOrderValue)}
+          </div>
+        </section>
+
+        <!-- Right: Category Comparison (ONS Horizontal Bar Chart) -->
+        <section class="card analytics-panel" aria-label="So sánh theo nhóm hàng">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">So sánh theo nhóm hàng</h3>
+              <p class="panel-subtitle">So bằng giá trị sau giảm • Tách số lượng theo đúng đơn vị</p>
+            </div>
+          </div>
+          <div class="panel-body">
+            ${this.renderCategoryComparison(p.byCategory)}
+          </div>
+        </section>
+      </div>
+
+      <!-- 4. Secondary Notes (Truthful Recorded Deposit & Covered Gross Profit Only) -->
+      ${
+        hasSecondaryNotes
+          ? `
+        <section class="analytics-secondary-grid" aria-label="Thông tin bổ sung">
+          ${
+            o.ordersWithDepositCount > 0
+              ? `
+            <div class="card secondary-info-card">
+              <div class="secondary-info-title">Tiền cọc đã ghi trong kỳ</div>
+              <div class="secondary-info-value tabular-num">${formatCurrency(o.totalRecordedDeposit)}</div>
+              <p class="secondary-info-note">
+                Ghi nhận trên <strong>${o.ordersWithDepositCount}/${o.totalOrders}</strong> đơn có nhập cọc. Các đơn không nhập cọc không được suy diễn là đã thu đủ.
+              </p>
+            </div>
+          `
+              : ''
+          }
+
+          ${
+            f.hasCostData && f.estimatedGrossProfit !== null
+              ? `
+            <div class="card secondary-info-card">
+              <div class="secondary-info-title">Ước tính lợi nhuận gộp (phần có giá vốn)</div>
+              <div class="secondary-info-value tabular-num ${f.estimatedGrossProfit < 0 ? 'is-loss' : 'is-profit'}">
+                ${f.estimatedGrossProfit < 0 ? '-' : ''}${formatCurrency(Math.abs(f.estimatedGrossProfit))}
+                ${f.grossMarginPercent !== null ? `<span class="secondary-margin">(${f.grossMarginPercent}%)</span>` : ''}
+              </div>
+              <p class="secondary-info-note">
+                Phạm vi bao phủ: <strong>${f.coveredLineCount}/${f.totalLineCount}</strong> dòng sản phẩm có giá vốn lúc bán
+                (Giá trị ${formatCurrency(f.coveredRevenue)} − Vốn ${formatCurrency(f.totalCost)}).
+              </p>
+            </div>
+          `
+              : ''
+          }
+        </section>
+      `
+          : ''
+      }
+    `;
+  }
+
+  /**
+   * Render vertical column chart from zero baseline (ONS guidelines: clear 0 axis, labels, units)
+   */
+  private renderTrendChart(buckets: TrendBucket[]): string {
+    if (!buckets || buckets.length === 0) {
+      return `<div class="empty-state-desc" style="text-align: center; padding: 20px;">Chưa có dữ liệu biểu đồ.</div>`;
+    }
+
+    const isRevenue = this.trendMetric === 'revenue';
+    const values = buckets.map((b) => (isRevenue ? b.revenue : b.orderCount));
+    const maxVal = Math.max(...values, 1);
+
+    // Compute clean Y-axis ticks from 0
+    const yMid = Math.round(maxVal / 2);
+    const fmtTick = (val: number) => {
+      if (!isRevenue) return `${val} đơn`;
+      if (val === 0) return '0';
+      if (val >= 1000000) return `${(val / 1000000).toFixed(val % 1000000 === 0 ? 0 : 1)}tr`;
+      if (val >= 1000) return `${Math.round(val / 1000)}k`;
+      return `${val}`;
+    };
+
+    // Determine X-axis label thinning for dense periods (e.g. 30-31 daily bars)
+    const labelStep = buckets.length > 16 ? Math.ceil(buckets.length / 10) : buckets.length > 10 ? 2 : 1;
+
+    return `
+      <div class="trend-chart-wrap" role="img" aria-label="Biểu đồ cột ${isRevenue ? 'giá trị đơn sau giảm' : 'số đơn'} theo thời gian">
+        <div class="trend-y-axis" aria-hidden="true">
+          <span class="tabular-num">${escapeHtml(fmtTick(maxVal))}</span>
+          <span class="tabular-num">${escapeHtml(fmtTick(yMid))}</span>
+          <span class="tabular-num">0</span>
+        </div>
+
+        <div class="trend-plot-area">
+          <div class="trend-gridlines" aria-hidden="true">
+            <div class="trend-gridline"></div>
+            <div class="trend-gridline"></div>
+            <div class="trend-gridline is-zero"></div>
+          </div>
+
+          <div class="trend-bars-row" style="grid-template-columns: repeat(${buckets.length}, minmax(0, 1fr));">
+            ${buckets
+              .map((b, idx) => {
+                const val = isRevenue ? b.revenue : b.orderCount;
+                const pct = maxVal > 0 ? (val / maxVal) * 100 : 0;
+                const showLabel = idx === 0 || idx === buckets.length - 1 || idx % labelStep === 0;
+                const tooltip = `${b.fullLabel}: ${formatCurrency(b.revenue)} (${b.orderCount} đơn)`;
+
+                return `
+                  <div class="trend-col" title="${escapeHtml(tooltip)}">
+                    <div class="trend-bar-track">
+                      <div
+                        class="trend-bar-fill ${val === 0 ? 'is-zero-bar' : ''}"
+                        style="height: ${val > 0 ? Math.max(pct, 3) : 0}%;"
+                        tabindex="0"
+                        aria-label="${escapeHtml(tooltip)}"
+                      >
+                        ${val > 0 && buckets.length <= 12 ? `<span class="trend-bar-value tabular-num">${escapeHtml(fmtTick(val))}</span>` : ''}
+                      </div>
+                    </div>
+                    <div class="trend-x-label">${showLabel ? escapeHtml(b.label) : ''}</div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderTrendDataTable(buckets: TrendBucket[], totalRevenue: number, totalOrders: number): string {
+    return `
+      <div class="trend-table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>Mốc thời gian</th>
+              <th class="col-num" style="width: 110px;">Số đơn</th>
+              <th class="col-num" style="width: 160px;">Giá trị sau giảm</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${buckets
+              .map(
+                (b) => `
+              <tr>
+                <td>${escapeHtml(b.fullLabel)}</td>
+                <td class="col-num">${b.orderCount}</td>
+                <td class="col-num">${formatCurrency(b.revenue)}</td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+          <tfoot>
+            <tr class="table-total-row">
+              <td><strong>Tổng cộng</strong></td>
+              <td class="col-num"><strong>${totalOrders}</strong></td>
+              <td class="col-num"><strong class="money-primary">${formatCurrency(totalRevenue)}</strong></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    `;
+  }
+
+  private renderProductsTable(items: ProductAnalyticsRow[], totalNetValue: number): string {
+    if (!items || items.length === 0) {
+      return `<div class="empty-state-desc" style="padding: 20px; text-align: center;">Không có sản phẩm nào.</div>`;
+    }
+
+    const displayed = this.showAllProducts ? items : items.slice(0, 8);
+
+    return `
+      <div style="overflow-x: auto;">
+        <table class="data-table analytics-products-table">
+          <thead>
+            <tr>
+              <th>Sản phẩm</th>
+              <th style="width: 116px;">Nhóm hàng</th>
+              <th class="col-num" style="width: 88px;">Số lượng</th>
+              <th class="col-num" style="width: 72px;">Số đơn</th>
+              <th class="col-num" style="width: 138px;">Giá trị sau giảm</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${displayed
+              .map(
+                (prod) => `
+              <tr>
+                <td>
+                  <div class="cell-primary-title">${escapeHtml(prod.productName)}</div>
+                  ${
+                    prod.hasDuplicateName && prod.productId
+                      ? `<div class="code-text" style="font-size: 11px;">Mã: ${escapeHtml(prod.productId)}</div>`
+                      : ''
+                  }
+                </td>
+                <td class="cell-muted">${escapeHtml(prod.category)}</td>
+                <td class="col-num">${prod.quantity} ${escapeHtml(prod.unit)}</td>
+                <td class="col-num">${prod.orderCount}</td>
+                <td class="col-num">
+                  <div class="money-primary">${formatCurrency(prod.revenue)}</div>
+                  <div class="cell-sub-meta tabular-num">${prod.percent}%</div>
+                </td>
+              </tr>
+            `
+              )
+              .join('')}
+          </tbody>
+          <tfoot>
+            <tr class="table-total-row">
+              <td colspan="4"><strong>Tổng khớp toàn kỳ (${items.length} dòng sản phẩm)</strong></td>
+              <td class="col-num"><strong class="money-primary">${formatCurrency(totalNetValue)}</strong></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    `;
+  }
+
+  private renderCategoryComparison(categories: CategoryAnalyticsRow[]): string {
+    if (!categories || categories.length === 0) {
+      return `<div class="empty-state-desc" style="text-align: center; padding: 20px;">Chưa có dữ liệu nhóm hàng.</div>`;
+    }
+
+    const maxRev = Math.max(...categories.map((c) => c.revenue), 1);
+
+    return `
+      <div class="category-bars-list">
+        ${categories
+          .map((cat) => {
+            const widthPct = maxRev > 0 ? Math.round((cat.revenue / maxRev) * 100) : 0;
+            const unitSummary = this.formatUnitSummary(cat.quantityByUnit, cat.totalQuantity);
+            return `
+              <div class="category-bar-item">
+                <div class="category-bar-head">
+                  <div style="min-width: 0;">
+                    <div class="category-bar-name">${escapeHtml(cat.category)}</div>
+                    <div class="category-bar-meta">
+                      ${escapeHtml(unitSummary)} • ${cat.orderCount} đơn
+                    </div>
+                  </div>
+                  <div style="text-align: right; flex-shrink: 0;">
+                    <div class="money-primary tabular-num">${formatCurrency(cat.revenue)}</div>
+                    <div class="cell-sub-meta tabular-num">${cat.percent}%</div>
+                  </div>
+                </div>
+                <div class="meter-bar-track" aria-hidden="true">
+                  <div class="meter-bar-fill" style="width: ${cat.revenue > 0 ? Math.max(widthPct, 2) : 0}%;"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
 
   private formatUnitSummary(
     quantityByUnit: Array<{ unit: string; quantity: number }>,
@@ -345,252 +589,106 @@ export class AnalyticsPage {
     if (!quantityByUnit || quantityByUnit.length === 0) {
       return `${totalFallback} món`;
     }
-    return quantityByUnit.map((u) => `${u.quantity} ${u.unit}`).join(', ');
+    return quantityByUnit.map((u) => `${u.quantity} ${u.unit}`).join(' • ');
   }
 
-  private renderCategoryBreakdown(
-    categories: Array<{
-      category: string;
-      orderCount: number;
-      totalQuantity: number;
-      quantityByUnit: Array<{ unit: string; quantity: number }>;
-      revenue: number;
-      percent: number;
-    }>
-  ): string {
-    if (!categories || categories.length === 0) {
-      return `
-        <div style="padding: 24px 16px; text-align: center; color: var(--text-muted); font-size: 13px;">
-          Chưa có dữ liệu nhóm hàng trong kỳ này.
-        </div>
-      `;
+  private navigateToPeriodOrders(): void {
+    if (!this.report || this.report.isInvalidRange) return;
+    if (this.report.startDate || this.report.endDate) {
+      this.onNavigate('orders', `range:${this.report.startDate || ''}|${this.report.endDate || ''}`);
+    } else {
+      this.onNavigate('orders');
     }
-
-    const maxRev = Math.max(1, categories[0]?.revenue || 1);
-
-    return `
-      <div style="display: flex; flex-direction: column; gap: 10px;">
-        ${categories
-          .map((cat) => {
-            const widthPct = Math.round((cat.revenue / maxRev) * 100);
-            const unitSummary = this.formatUnitSummary(cat.quantityByUnit, cat.totalQuantity);
-            return `
-              <div class="bestseller-item-card">
-                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px;">
-                  <div style="min-width: 0;">
-                    <div style="font-weight: 700; color: var(--text-primary); font-size: 14px;">${escapeHtml(cat.category)}</div>
-                    <div style="font-size: 12px; color: var(--text-muted);">
-                      ${escapeHtml(unitSummary)} • ${cat.orderCount} đơn
-                    </div>
-                  </div>
-                  <div style="text-align: right; flex-shrink: 0;">
-                    <div style="font-weight: 800; color: var(--primary); font-size: 14px;">${formatCurrency(cat.revenue)}</div>
-                    <div style="font-size: 11px; color: var(--text-muted);">${cat.percent}% doanh số</div>
-                  </div>
-                </div>
-                <div class="meter-bar-track">
-                  <div class="meter-bar-fill" style="width: ${widthPct}%;"></div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
-    `;
-  }
-
-  /**
-   * Render list of products sold with quantity, unit, % of total, and revenue
-   */
-  private renderProductBreakdown(
-    items: Array<{ productName: string; category?: string; unit?: string; quantity: number; revenue: number; percent: number }>,
-    totalSold: number
-  ): string {
-    if (!items || items.length === 0) {
-      return `
-        <div style="padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 13px;">
-          <p style="font-weight: 600; color: var(--text-primary);">Chưa có đơn hàng nào trong khoảng thời gian này</p>
-          <p style="margin-top: 4px;">Hãy tạo đơn hàng mới để xem thống kê tại đây.</p>
-        </div>
-      `;
-    }
-
-    const maxQty = items[0]?.quantity || 1;
-    const displayed = this.showAllProducts ? items : items.slice(0, 5);
-
-    return `
-      <div style="display: flex; flex-direction: column; gap: 10px;">
-        ${displayed
-          .map((prod, index) => {
-            const rank = index + 1;
-            const percentOfTop = Math.round((prod.quantity / maxQty) * 100);
-            const percentOfAll = totalSold > 0 ? Math.round((prod.quantity / totalSold) * 100) : 0;
-            const unitText = prod.unit || 'món';
-
-            const rankBadge = `<span class="rank-badge ${rank <= 3 ? `rank-${rank}` : 'rank-other'}">#${rank}</span>`;
-
-            return `
-              <div class="bestseller-item-card">
-                <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 6px;">
-                  ${rankBadge}
-                  <div style="flex: 1; font-weight: 700; color: var(--text-primary); font-size: 14px; min-width: 0;">
-                    <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                      ${escapeHtml(prod.productName)}
-                    </div>
-                    ${prod.category ? `<div style="font-size: 11px; color: var(--text-muted); font-weight: 500;">${escapeHtml(prod.category)}</div>` : ''}
-                  </div>
-                  <div style="text-align: right; flex-shrink: 0;">
-                    <span style="font-weight: 900; color: var(--primary); font-size: 15px;">${prod.quantity}</span>
-                    <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;"> ${escapeHtml(unitText)}</span>
-                    <span style="font-size: 11px; color: var(--success); font-weight: 700; margin-left: 4px;">(${percentOfAll}%)</span>
-                    <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">${formatCurrency(prod.revenue)}</div>
-                  </div>
-                </div>
-
-                <div class="meter-bar-track">
-                  <div class="meter-bar-fill ${rank === 1 ? 'gold-gradient' : ''}" style="width: ${percentOfTop}%;"></div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
-
-        ${
-          !this.showAllProducts && items.length > 5
-            ? `
-          <button class="btn btn-secondary btn-sm" id="btn-show-more-prods" type="button" style="margin-top: 6px; width: 100%; font-size: 12px;">
-            Xem thêm ${items.length - 5} sản phẩm khác
-          </button>
-        `
-            : ''
-        }
-      </div>
-    `;
-  }
-
-  /**
-   * Render Top 5 VIP Spenders
-   */
-  private renderVipCustomers(
-    customers: Array<{ name: string; phone?: string; totalSpent: number; orderCount: number; id?: string }>
-  ): string {
-    if (!customers || customers.length === 0) {
-      return `
-        <div style="padding: 24px; text-align: center; color: var(--text-muted); font-size: 13px;">
-          Chưa có dữ liệu khách hàng trong khoảng thời gian này.
-        </div>
-      `;
-    }
-
-    const displayed = customers.slice(0, 5);
-
-    return `
-      <div style="display: flex; flex-direction: column; gap: 8px;">
-        ${displayed
-          .map((c, idx) => {
-            const initial = (c.name || 'K').trim().charAt(0).toUpperCase();
-            const isTop1 = idx === 0;
-
-            return `
-              <div class="vip-cust-row ${isTop1 ? 'top-vip' : ''}">
-                <div style="width: 32px; height: 32px; border-radius: 50%; background: ${isTop1 ? '#fed7aa' : '#f5f5f4'}; color: ${isTop1 ? '#c2410c' : 'var(--text-secondary)'}; font-weight: 800; display: flex; align-items: center; justify-content: center; font-size: 13px; flex-shrink: 0;">
-                  ${escapeHtml(initial)}
-                </div>
-
-                <div style="flex: 1; min-width: 0;">
-                  <div style="font-weight: 700; color: var(--text-primary); font-size: 13px; display: flex; align-items: center; gap: 6px;">
-                    <span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(c.name)}</span>
-                    ${isTop1 ? `<span class="badge badge-completed" style="font-size: 9px; padding: 1px 5px;">TOP 1</span>` : ''}
-                  </div>
-                  <div style="font-size: 11px; color: var(--text-muted);">
-                    ${c.phone ? escapeHtml(c.phone) : 'Chưa có SĐT'} • <strong>${c.orderCount}</strong> đơn
-                  </div>
-                </div>
-
-                <div style="text-align: right; flex-shrink: 0;">
-                  <div style="font-weight: 800; color: var(--primary); font-size: 13px;">${formatCurrency(c.totalSpent)}</div>
-                  <button class="btn-quick-order-for-cust" data-name="${escapeHtml(c.name)}" style="background: none; border: none; color: #0284c7; font-size: 11px; cursor: pointer; text-decoration: underline; padding: 0;">
-                    + Tạo đơn
-                  </button>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
-    `;
   }
 
   private attachEvents(): void {
-    // Period buttons
     this.container.querySelectorAll('.period-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         const period = (e.currentTarget as HTMLElement).getAttribute('data-period') as AnalyticsPeriod;
-        if (period) {
-          this.currentPeriod = period;
-          if (period !== 'custom') {
-            this.render();
-          } else {
-            const customBar = this.container.querySelector('#analytics-custom-date-bar') as HTMLElement;
-            if (customBar) customBar.style.display = 'flex';
-          }
+        if (!period) return;
+        this.currentPeriod = period;
+        if (period !== 'custom') {
+          this.render();
+        } else {
+          this.container.querySelectorAll('.period-btn').forEach((b) => {
+            const isSel = b === e.currentTarget;
+            b.classList.toggle('active', isSel);
+            b.setAttribute('aria-selected', String(isSel));
+          });
+          const customBar = this.container.querySelector('#analytics-custom-date-bar') as HTMLElement;
+          if (customBar) customBar.style.display = 'flex';
         }
       });
     });
 
-    // Custom date filter apply
     this.container.querySelector('#analytics-custom-apply')?.addEventListener('click', () => {
       const startEl = this.container.querySelector('#analytics-custom-start') as HTMLInputElement;
       const endEl = this.container.querySelector('#analytics-custom-end') as HTMLInputElement;
-
       this.customStartDate = startEl ? startEl.value : '';
       this.customEndDate = endEl ? endEl.value : '';
       this.render();
     });
 
-    // Product toggle buttons
-    this.container.querySelector('#btn-toggle-top-prods')?.addEventListener('click', () => {
-      this.showAllProducts = false;
-      this.renderFullView();
+    this.container.querySelector('#btn-empty-view-all')?.addEventListener('click', () => {
+      this.currentPeriod = 'all';
+      this.render();
     });
 
-    this.container.querySelector('#btn-toggle-all-prods')?.addEventListener('click', () => {
-      this.showAllProducts = true;
-      this.renderFullView();
+    this.container.querySelector('#btn-reset-to-all')?.addEventListener('click', () => {
+      this.currentPeriod = 'all';
+      this.customStartDate = '';
+      this.customEndDate = '';
+      this.render();
     });
 
-    this.container.querySelector('#btn-show-more-prods')?.addEventListener('click', () => {
-      this.showAllProducts = true;
-      this.renderFullView();
+    this.container.querySelector('#btn-empty-create-order')?.addEventListener('click', () => {
+      this.onNavigate('pos');
     });
 
-    // Export CSV
-    this.container.querySelector('#btn-export-analytics-csv')?.addEventListener('click', async () => {
+    this.container.querySelector('#btn-view-period-orders')?.addEventListener('click', () => {
+      this.navigateToPeriodOrders();
+    });
+
+    this.container.querySelector('#btn-kpi-open-orders')?.addEventListener('click', () => {
+      this.navigateToPeriodOrders();
+    });
+
+    this.container.querySelector('#btn-export-period-csv')?.addEventListener('click', async () => {
+      if (!this.report || this.report.isInvalidRange || this.report.filteredOrders.length === 0) return;
+      const slug =
+        this.report.startDate && this.report.endDate
+          ? `${this.report.startDate}_den_${this.report.endDate}`
+          : this.currentPeriod;
       try {
-        const res = await backupService.exportCsv();
+        const res = await backupService.exportOrdersCsvForPeriod(this.report.filteredOrders, slug);
         if (res.success) {
-          toast.show('Thành công', res.message || 'Đã xuất dữ liệu báo cáo sang file Excel.', 'success');
+          toast.show('Đã xuất CSV theo kỳ', res.message, 'success');
         } else {
-          toast.show('Thông báo', res.message || 'Không thể xuất file.', 'info');
+          toast.show('Thông báo', res.message, 'info');
         }
       } catch (err) {
         toast.show('Lỗi xuất file', String(err instanceof Error ? err.message : err), 'error');
       }
     });
 
-    // Jump to customers directory
-    this.container.querySelector('#btn-go-to-customers')?.addEventListener('click', () => {
-      this.onNavigate('customers');
-    });
-
-    // Quick order for customer button
-    this.container.querySelectorAll('.btn-quick-order-for-cust').forEach((btn) => {
+    this.container.querySelectorAll('[data-trend-metric]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
-        const name = (e.currentTarget as HTMLElement).getAttribute('data-name');
-        if (name) {
-          this.onNavigate('pos', name);
+        const metric = (e.currentTarget as HTMLElement).getAttribute('data-trend-metric') as TrendMetric;
+        if (metric && metric !== this.trendMetric) {
+          this.trendMetric = metric;
+          this.renderFullView();
         }
       });
+    });
+
+    this.container.querySelector('#btn-toggle-trend-table')?.addEventListener('click', () => {
+      this.showTrendTable = !this.showTrendTable;
+      this.renderFullView();
+    });
+
+    this.container.querySelector('#btn-toggle-all-prods')?.addEventListener('click', () => {
+      this.showAllProducts = !this.showAllProducts;
+      this.renderFullView();
     });
   }
 }
