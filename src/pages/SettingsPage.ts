@@ -1,3 +1,4 @@
+import { version } from '../../package.json' with { type: 'json' };
 import { backupService } from '../services/backupService.ts';
 import { storageService } from '../services/storageService.ts';
 import { orderService } from '../services/orderService.ts';
@@ -188,7 +189,7 @@ export class SettingsPage {
                   MunKek - Sổ Bán Hàng Offline
                 </div>
                 <div style="font-size: 12px; color: var(--text-muted);">
-                  Phiên bản v0.1.0 (Windows Offline)
+                  Phiên bản v${version} (Windows Offline)
                 </div>
               </div>
             </div>

@@ -1,5 +1,6 @@
 import './styles/fonts.css';
 import './styles/main.css';
+import { version } from '../package.json' with { type: 'json' };
 import { storageService } from './services/storageService.ts';
 import { productService } from './services/productService.ts';
 import { orderService } from './services/orderService.ts';
@@ -377,7 +378,7 @@ class MunKekApp {
             <span class="status-dot"></span>
             <span>Hoạt động Offline</span>
           </div>
-          <div style="font-size: 11px;">Phiên bản v0.1.0</div>
+          <div style="font-size: 11px;">Phiên bản v${version}</div>
         </div>
       </aside>
 

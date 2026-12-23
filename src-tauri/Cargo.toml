@@ -1,6 +1,6 @@
 [package]
 name = "munkek"
-version = "0.1.0"
+version = "1.0.1"
 description = "MunKek - Desktop App Quản lý Đơn Bánh Ngọt"
 authors = ["MunKek Team"]
 edition = "2021"
