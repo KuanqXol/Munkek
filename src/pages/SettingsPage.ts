@@ -24,16 +24,7 @@ export class SettingsPage {
     const customers = await customerService.getAllCustomers();
 
     this.container.innerHTML = `
-      <div style="max-width: 820px; margin: 0 auto; padding-bottom: 40px;">
-        <div style="margin-bottom: 24px;">
-          <h2 style="font-size: 22px; font-weight: 800; color: var(--text-primary); letter-spacing: -0.5px;">
-            Dữ liệu & Cài đặt hệ thống
-          </h2>
-          <p style="font-size: 13px; color: var(--text-muted); margin-top: 2px;">
-            Quản lý vị trí lưu trữ, xuất file Excel, sao lưu an toàn và cập nhật ứng dụng
-          </p>
-        </div>
-
+      <div style="max-width: 840px; margin: 0 auto; padding-bottom: 36px;">
         <!-- Section 1: Data Location & Safety -->
         <div class="card" style="margin-bottom: 20px;">
           <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">

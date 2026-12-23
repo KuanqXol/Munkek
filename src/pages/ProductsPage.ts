@@ -8,10 +8,20 @@ import {
   getProductUnitLabel,
   inferProductTypeFromCategory,
 } from '../models/Product.ts';
-import { formatCurrency, escapeHtml } from '../utils/formatters.ts';
+import { formatCurrency, escapeHtml, removeVietnameseTones } from '../utils/formatters.ts';
 import { showConfirmModal } from '../components/ConfirmModal.ts';
 import { toast } from '../components/Toast.ts';
 import { icons } from '../utils/icons.ts';
+
+function getCategoryThumbTone(category: string): string {
+  const clean = removeVietnameseTones(category);
+  if (clean.includes('son')) return 'cat-tone-plum';
+  if (clean.includes('hoa')) return 'cat-tone-rose';
+  if (clean.includes('deo')) return 'cat-tone-sage';
+  if (clean.includes('hop') || clean.includes('tui') || clean.includes('qua')) return 'cat-tone-slate';
+  if (clean.includes('nuong') || clean.includes('banh')) return 'cat-tone-amber';
+  return 'cat-tone-neutral';
+}
 
 export class ProductsPage {
   private container: HTMLElement;
@@ -47,19 +57,7 @@ export class ProductsPage {
     }
 
     this.container.innerHTML = `
-      <div class="page-section-head">
-        <div>
-          <h2 class="page-heading">Danh mục Sản phẩm</h2>
-          <p class="page-subheading">
-            Quản lý tên, nhóm hàng, đơn vị, giá bán, ảnh và trạng thái hiển thị trên màn hình Tạo đơn
-          </p>
-        </div>
-        <button class="btn btn-primary" id="btn-add-product" type="button">
-          ${icons.plus} <span>Thêm sản phẩm</span>
-        </button>
-      </div>
-
-      <!-- Filter & Search Toolbar -->
+      <!-- Carbon-style unified toolbar (search + group filter + primary action) -->
       <div class="filter-bar">
         <div class="search-input-wrap">
           <span class="search-icon">${icons.search}</span>
@@ -87,6 +85,10 @@ export class ProductsPage {
 
         <button class="btn btn-secondary btn-sm" id="products-btn-reset" type="button" title="Đặt lại bộ lọc">
           ${icons.refresh} <span>Đặt lại</span>
+        </button>
+
+        <button class="btn btn-primary btn-sm" id="btn-add-product" type="button">
+          ${icons.plus} <span>Thêm sản phẩm</span>
         </button>
       </div>
 
@@ -195,13 +197,20 @@ export class ProductsPage {
     const typeClass = p.type && PRODUCT_TYPE_BADGE_CLASSES[p.type] ? PRODUCT_TYPE_BADGE_CLASSES[p.type] : 'badge-neutral';
     const unitText = getProductUnitLabel(p, '—');
     const specialtyMeta = formatProductSpecialtyMeta(p);
-    const imgUrl = this.imageCache.get(p.id) || DEFAULT_PRODUCT_PLACEHOLDER;
+    const rawImg = this.imageCache.get(p.id);
+    const hasRealImg = Boolean(rawImg && !rawImg.startsWith('data:image/svg+xml'));
+    const initial = (p.name || 'S').trim().charAt(0).toUpperCase();
+    const toneClass = getCategoryThumbTone(catLabel);
     const isVisible = p.isVisible !== false;
 
     return `
       <tr data-product-id="${escapeHtml(p.id)}">
         <td>
-          <img src="${imgUrl}" alt="${escapeHtml(p.name)}" class="table-prod-thumb" loading="lazy" />
+          ${
+            hasRealImg
+              ? `<img src="${escapeHtml(rawImg!)}" alt="${escapeHtml(p.name)}" class="table-prod-thumb" loading="lazy" />`
+              : `<div class="table-prod-monogram ${toneClass}" aria-hidden="true">${escapeHtml(initial)}</div>`
+          }
         </td>
         <td>
           <div style="display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;">

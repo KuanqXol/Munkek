@@ -1,7 +1,7 @@
 import { productService } from '../services/productService.ts';
 import { orderService } from '../services/orderService.ts';
 import { customerService } from '../services/customerService.ts';
-import { imageService, DEFAULT_PRODUCT_PLACEHOLDER } from '../services/imageService.ts';
+import { imageService } from '../services/imageService.ts';
 import {
   type Product,
   formatProductSpecialtyMeta,
@@ -14,15 +14,27 @@ import { formatCurrency, escapeHtml, removeVietnameseTones } from '../utils/form
 import { icons } from '../utils/icons.ts';
 import { toast } from '../components/Toast.ts';
 
+function getCategoryBadgeTone(category: string): string {
+  const clean = removeVietnameseTones(category);
+  if (clean.includes('son')) return 'cat-tone-plum';
+  if (clean.includes('hoa')) return 'cat-tone-rose';
+  if (clean.includes('deo')) return 'cat-tone-sage';
+  if (clean.includes('hop') || clean.includes('tui') || clean.includes('qua')) return 'cat-tone-slate';
+  if (clean.includes('nuong') || clean.includes('banh')) return 'cat-tone-amber';
+  return 'cat-tone-neutral';
+}
+
 export class MainPosPage {
   private container: HTMLElement;
   private onNavigate: (page: string, param?: string) => void;
 
   private products: Product[] = [];
   private resolvedImages: Map<string, string> = new Map();
+  private brokenImageIds: Set<string> = new Set();
 
   // Cart state: map of productId -> quantity
   private cart: Map<string, number> = new Map();
+  private lastTouchedProductId: string | null = null;
 
   // Filtering state
   private searchQuery = '';
@@ -59,6 +71,8 @@ export class MainPosPage {
 
   public async render(): Promise<void> {
     this.products = await productService.getVisibleProducts();
+    this.resolvedImages.clear();
+    this.brokenImageIds.clear();
 
     if (this.customerName && !this.customerPhone) {
       const customers = await customerService.getAllCustomers();
@@ -70,11 +84,13 @@ export class MainPosPage {
       }
     }
 
-    // Pre-resolve product images
+    // Resolve ONLY real shop-uploaded product images (leave missing images empty for compact text cards)
     for (const p of this.products) {
-      if (p.imageUrl) {
+      if (p.imageUrl && p.imageUrl.trim()) {
         const url = await imageService.resolveImageUrl(p.imageUrl);
-        this.resolvedImages.set(p.id, url);
+        if (url && !url.startsWith('data:image/svg+xml')) {
+          this.resolvedImages.set(p.id, url);
+        }
       }
     }
 
@@ -89,38 +105,51 @@ export class MainPosPage {
     this.container.innerHTML = `
       <div class="pos-layout">
         <!-- Left: Product Selection Area -->
-        <section class="pos-products-section">
-          <!-- Filter Toolbar -->
+        <section class="pos-products-section" aria-label="Danh mục chọn sản phẩm">
           <div class="pos-toolbar">
-            <div style="display: flex; gap: 10px; align-items: center;">
-              <div class="search-input-wrap pos-search" style="flex: 1;">
-                <span class="search-icon">${icons.search}</span>
-                <input
-                  type="text"
-                  id="pos-search-input"
-                  class="form-control"
-                  placeholder="Tìm sản phẩm theo tên, nhóm hàng, mã số (gõ không dấu)..."
-                  value="${escapeHtml(this.searchQuery)}"
-                  autocomplete="off"
-                />
-                ${
-                  this.searchQuery
-                    ? `<button class="btn-clear-search" id="pos-btn-clear-search" type="button" title="Xóa tìm kiếm">✕</button>`
-                    : ''
-                }
-              </div>
+            <div class="search-input-wrap pos-search">
+              <span class="search-icon">${icons.search}</span>
+              <input
+                type="text"
+                id="pos-search-input"
+                class="form-control"
+                placeholder="Tìm nhanh sản phẩm theo tên, nhóm hàng, mã số (gõ không dấu)..."
+                value="${escapeHtml(this.searchQuery)}"
+                autocomplete="off"
+                aria-label="Tìm sản phẩm"
+              />
+              <button
+                class="btn-clear-search"
+                id="pos-btn-clear-search"
+                type="button"
+                title="Xóa từ khóa"
+                aria-label="Xóa từ khóa tìm kiếm"
+                style="display: ${this.searchQuery ? 'flex' : 'none'};"
+              >✕</button>
             </div>
 
-            <!-- Category Pills -->
-            <div class="pos-category-pills">
-              <button class="pos-cat-pill ${this.selectedCategory === 'all' ? 'active' : ''}" data-cat="all">
-                Tất cả (${this.products.length})
+            <!-- Category Filter Pills -->
+            <div class="pos-category-pills" role="tablist" aria-label="Lọc theo nhóm hàng">
+              <button
+                type="button"
+                role="tab"
+                aria-selected="${this.selectedCategory === 'all'}"
+                class="pos-cat-pill ${this.selectedCategory === 'all' ? 'active' : ''}"
+                data-cat="all"
+              >
+                Tất cả <span class="pill-count">${this.products.length}</span>
               </button>
               ${categories
                 .map(
                   (cat) => `
-                <button class="pos-cat-pill ${this.selectedCategory === cat.key ? 'active' : ''}" data-cat="${escapeHtml(cat.key)}">
-                  ${escapeHtml(cat.label)} (${cat.count})
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="${this.selectedCategory === cat.key}"
+                  class="pos-cat-pill ${this.selectedCategory === cat.key ? 'active' : ''}"
+                  data-cat="${escapeHtml(cat.key)}"
+                >
+                  ${escapeHtml(cat.label)} <span class="pill-count">${cat.count}</span>
                 </button>
               `
                 )
@@ -129,39 +158,40 @@ export class MainPosPage {
           </div>
 
           <!-- Product Grid -->
-          <div class="pos-grid-container" id="pos-grid-container">
-            <!-- Rendered by renderProductsGrid() -->
-          </div>
+          <div class="pos-grid-container" id="pos-grid-container"></div>
         </section>
 
-        <!-- Right: Order Summary Panel -->
-        <aside class="pos-summary-panel">
+        <!-- Right: Active Cart & Order Summary Panel -->
+        <aside class="pos-summary-panel" aria-label="Đơn hàng đang tạo">
           <div class="pos-summary-header">
             <div class="pos-summary-title">
-              <h3>Đơn hàng đang tạo</h3>
+              <h3>Giỏ đơn hàng</h3>
               <span class="pos-total-items-badge" id="pos-total-items-badge">0 món</span>
             </div>
-            <button class="btn btn-secondary btn-sm" id="pos-btn-reset-cart" title="Đặt lại đơn hàng">
-              ${icons.refresh} <span>Xóa giỏ</span>
+            <button
+              type="button"
+              class="btn btn-secondary btn-sm"
+              id="pos-btn-reset-cart"
+              title="Xóa tất cả món trong giỏ"
+              disabled
+            >
+              Xóa giỏ
             </button>
           </div>
 
           <!-- Cart Items Scrollable List -->
-          <div class="pos-cart-items" id="pos-cart-items">
-            <!-- Rendered by updateSummaryPanel() -->
-          </div>
+          <div class="pos-cart-items" id="pos-cart-items"></div>
 
-          <!-- Order Summary & Calculations -->
+          <!-- Order Summary & Actions (always anchored in viewport) -->
           <div class="pos-summary-footer">
-            <!-- Subtotal Row -->
             <div class="pos-price-row">
-              <span class="label">Tạm tính:</span>
+              <span class="label">Tạm tính</span>
               <span class="value tabular-num" id="pos-subtotal-val">0 ₫</span>
             </div>
 
-            <!-- Discount Section -->
+            <!-- Discount Controls (3 flexible modes) -->
             <div class="pos-discount-box">
-              <div class="pos-discount-tabs">
+              <div class="pos-discount-tabs" role="group" aria-label="Chế độ giảm giá">
                 <button type="button" class="discount-tab-btn ${this.discountType === 'none' ? 'active' : ''}" data-type="none">
                   Không giảm
                 </button>
@@ -172,7 +202,7 @@ export class MainPosPage {
                   Giảm tiền
                 </button>
                 <button type="button" class="discount-tab-btn ${this.discountType === 'target_total' ? 'active' : ''}" data-type="target_total">
-                  Giảm còn
+                  Giá chốt
                 </button>
               </div>
 
@@ -185,17 +215,17 @@ export class MainPosPage {
                     placeholder="${this.getDiscountPlaceholder()}"
                     value="${this.discountValue > 0 ? this.discountValue : ''}"
                     min="0"
+                    aria-label="Giá trị giảm giá"
                   />
                   <span class="pos-discount-unit" id="pos-discount-unit">${this.getDiscountUnit()}</span>
                 </div>
-                <!-- Quick discount chips -->
                 <div class="pos-quick-discount-chips" id="pos-quick-chips">
                   ${this.renderQuickDiscountChips()}
                 </div>
               </div>
 
               <div class="pos-price-row discount-row" id="pos-discount-applied-row" style="${this.discountType === 'none' ? 'display: none;' : ''}">
-                <span class="label">Đã giảm:</span>
+                <span class="label">Giảm giá</span>
                 <span class="value text-danger tabular-num" id="pos-discount-amount-val">-0 ₫</span>
               </div>
             </div>
@@ -209,10 +239,18 @@ export class MainPosPage {
               <div class="total-amount tabular-num" id="pos-final-total-val">0 ₫</div>
             </div>
 
-            <!-- Optional Customer Info Toggle -->
+            <!-- Optional Customer Info & Note -->
             <div class="pos-customer-section">
-              <button type="button" class="pos-customer-toggle-btn" id="pos-btn-toggle-customer">
-                <span>${icons.customer} Thông tin khách hàng ${this.customerName ? `(<strong>${escapeHtml(this.customerName)}</strong>)` : '(Tùy chọn)'}</span>
+              <button
+                type="button"
+                class="pos-customer-toggle-btn"
+                id="pos-btn-toggle-customer"
+                aria-expanded="${this.showCustomerDetails}"
+              >
+                <span id="pos-customer-toggle-label">
+                  ${icons.customer}
+                  <span>${this.customerName ? `Khách: <strong>${escapeHtml(this.customerName)}</strong>` : 'Thông tin khách & ghi chú (tùy chọn)'}</span>
+                </span>
                 <span class="arrow-icon" id="pos-customer-arrow">${this.showCustomerDetails ? '▲' : '▼'}</span>
               </button>
 
@@ -222,21 +260,20 @@ export class MainPosPage {
                     type="text"
                     id="pos-input-customer-name"
                     class="form-control form-control-sm"
-                    placeholder="Tên khách hàng (tìm khách cũ)..."
+                    placeholder="Tên khách hàng (gõ để gợi ý khách cũ)..."
                     value="${escapeHtml(this.customerName)}"
                     autocomplete="off"
                   />
                   <div class="autocomplete-dropdown" id="pos-customer-dropdown" style="display: none;"></div>
                 </div>
 
-                <div style="display: flex; gap: 8px; margin-top: 8px;">
+                <div class="pos-customer-inline-grid">
                   <input
                     type="text"
                     id="pos-input-customer-phone"
                     class="form-control form-control-sm"
                     placeholder="Số điện thoại..."
                     value="${escapeHtml(this.customerPhone)}"
-                    style="flex: 1;"
                   />
                   <input
                     type="text"
@@ -244,11 +281,10 @@ export class MainPosPage {
                     class="form-control form-control-sm"
                     placeholder="Địa chỉ..."
                     value="${escapeHtml(this.customerAddress)}"
-                    style="flex: 1.2;"
                   />
                 </div>
 
-                <div style="margin-top: 8px;">
+                <div style="margin-top: 6px;">
                   <input
                     type="text"
                     id="pos-input-order-note"
@@ -260,9 +296,9 @@ export class MainPosPage {
               </div>
             </div>
 
-            <!-- Big Submit Button -->
+            <!-- Primary Submit CTA -->
             <div class="pos-action-btn-wrap">
-              <button class="btn btn-primary btn-pos-create" id="pos-btn-create-order" disabled>
+              <button type="button" class="btn btn-primary btn-pos-create" id="pos-btn-create-order" disabled>
                 ${icons.check} <span>TẠO ĐƠN HÀNG</span>
               </button>
             </div>
@@ -294,22 +330,32 @@ export class MainPosPage {
     const filtered = this.getFilteredProducts();
 
     if (filtered.length === 0) {
+      const hasProducts = this.products.length > 0;
       gridContainer.innerHTML = `
-        <div class="empty-state card" style="grid-column: 1 / -1; margin: 40px auto; max-width: 450px;">
-          <div class="empty-state-icon">${icons.cake}</div>
-          <div class="empty-state-title">Không tìm thấy sản phẩm phù hợp</div>
-          <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 16px;">
-            Thử tìm kiếm với từ khóa khác hoặc chuyển sang nhóm "Tất cả".
+        <div class="empty-state card" style="grid-column: 1 / -1; margin: 24px auto; max-width: 440px;">
+          <div class="empty-state-icon">${icons.search}</div>
+          <div class="empty-state-title">${hasProducts ? 'Không tìm thấy sản phẩm phù hợp' : 'Danh mục đang trống'}</div>
+          <p class="empty-state-desc">
+            ${
+              hasProducts
+                ? 'Thử đổi từ khóa tìm kiếm hoặc chọn nhóm "Tất cả".'
+                : 'Thêm sản phẩm vào danh mục để bắt đầu ghi đơn.'
+            }
           </p>
-          <button class="btn btn-secondary btn-sm" id="pos-empty-btn-reset" type="button">
-            Xem tất cả sản phẩm
-          </button>
+          ${
+            hasProducts
+              ? `<button type="button" class="btn btn-secondary btn-sm" id="pos-empty-btn-reset">Xem tất cả sản phẩm</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" id="pos-empty-btn-go-products">Mở danh mục sản phẩm</button>`
+          }
         </div>
       `;
       gridContainer.querySelector('#pos-empty-btn-reset')?.addEventListener('click', () => {
         this.searchQuery = '';
         this.selectedCategory = 'all';
         this.render();
+      });
+      gridContainer.querySelector('#pos-empty-btn-go-products')?.addEventListener('click', () => {
+        this.onNavigate('products');
       });
       return;
     }
@@ -318,65 +364,125 @@ export class MainPosPage {
       .map((p) => {
         const qty = this.cart.get(p.id) || 0;
         const isSelected = qty > 0;
-        const imgUrl = this.resolvedImages.get(p.id) || DEFAULT_PRODUCT_PLACEHOLDER;
+        const imgUrl = !this.brokenImageIds.has(p.id) ? this.resolvedImages.get(p.id) : undefined;
+        const hasRealImage = Boolean(imgUrl);
         const catLabel = getProductCategoryLabel(p);
+        const catTone = getCategoryBadgeTone(catLabel);
         const unitLabel = getProductUnitLabel(p);
         const specialtyMeta = formatProductSpecialtyMeta(p);
 
         return `
-          <div class="pos-product-card ${isSelected ? 'selected' : ''}" data-product-id="${escapeHtml(p.id)}">
-            <div class="pos-card-img-wrap">
-              <img src="${imgUrl}" alt="${escapeHtml(p.name)}" class="pos-card-img" loading="lazy" />
-              <span class="pos-card-badge">${escapeHtml(catLabel)}</span>
-            </div>
+          <article
+            class="pos-product-card ${hasRealImage ? 'has-image' : 'no-image'} ${isSelected ? 'selected' : ''}"
+            data-product-id="${escapeHtml(p.id)}"
+          >
+            ${
+              hasRealImage
+                ? `
+              <div class="pos-card-img-wrap">
+                <img
+                  src="${escapeHtml(imgUrl!)}"
+                  alt="${escapeHtml(p.name)}"
+                  class="pos-card-img"
+                  data-img-pid="${escapeHtml(p.id)}"
+                  loading="lazy"
+                />
+                <span class="pos-card-badge ${catTone}">${escapeHtml(catLabel)}</span>
+              </div>
+            `
+                : `
+              <div class="pos-card-head-compact">
+                <span class="pos-cat-tag ${catTone}">
+                  <span class="cat-dot"></span>
+                  <span>${escapeHtml(catLabel)}</span>
+                </span>
+                <span class="pos-card-code">${escapeHtml(p.id)}</span>
+              </div>
+            `
+            }
 
             <div class="pos-card-body">
               <h4 class="pos-card-title" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h4>
-              <div class="pos-card-meta">
-                ${specialtyMeta.length > 0 ? `<span>${escapeHtml(specialtyMeta.join(' • '))}</span>` : ''}
-              </div>
-              <div class="pos-card-price">
+              ${
+                specialtyMeta.length > 0
+                  ? `<div class="pos-card-meta">${escapeHtml(specialtyMeta.join(' • '))}</div>`
+                  : `<div class="pos-card-meta"></div>`
+              }
+              <div class="pos-card-price tabular-num">
                 <span>${formatCurrency(p.unitPrice)}</span>${unitLabel ? `<span class="pos-card-unit"> / ${escapeHtml(unitLabel)}</span>` : ''}
               </div>
             </div>
 
-            <div class="pos-card-stepper" onclick="event.stopPropagation();">
-              <button
-                type="button"
-                class="stepper-btn btn-dec"
-                data-id="${escapeHtml(p.id)}"
-                ${qty === 0 ? 'disabled' : ''}
-                aria-label="Giảm số lượng ${escapeHtml(p.name)}"
-              >
-                −
-              </button>
-              <span class="stepper-count ${qty > 0 ? 'active' : ''}">${qty}</span>
-              <button
-                type="button"
-                class="stepper-btn btn-inc"
-                data-id="${escapeHtml(p.id)}"
-                aria-label="Tăng số lượng ${escapeHtml(p.name)}"
-              >
-                +
-              </button>
+            <div class="pos-card-footer" onclick="event.stopPropagation();">
+              ${this.renderCardActionControls(p, qty)}
             </div>
-          </div>
+          </article>
         `;
       })
       .join('');
+
+    // Graceful fallback if any real product image fails to load
+    gridContainer.querySelectorAll<HTMLImageElement>('img[data-img-pid]').forEach((img) => {
+      img.addEventListener('error', () => {
+        const pid = img.getAttribute('data-img-pid');
+        if (pid && !this.brokenImageIds.has(pid)) {
+          this.brokenImageIds.add(pid);
+          this.renderProductsGrid();
+        }
+      });
+    });
 
     // Attach card click & stepper events
     gridContainer.querySelectorAll('.pos-product-card').forEach((card) => {
       const id = card.getAttribute('data-product-id');
       if (!id) return;
-
-      // Clicking anywhere on card body or image increments quantity by 1
       card.addEventListener('click', () => {
         this.incrementProduct(id);
       });
     });
 
-    gridContainer.querySelectorAll('.btn-inc').forEach((btn) => {
+    this.attachCardFooterEvents(gridContainer);
+  }
+
+  private renderCardActionControls(p: Product, qty: number): string {
+    if (qty === 0) {
+      return `
+        <button
+          type="button"
+          class="pos-quick-add-btn btn-inc"
+          data-id="${escapeHtml(p.id)}"
+          aria-label="Thêm ${escapeHtml(p.name)}"
+        >
+          <span>+ Thêm</span>
+        </button>
+      `;
+    }
+
+    return `
+      <div class="pos-card-stepper-inner">
+        <button
+          type="button"
+          class="stepper-btn btn-dec"
+          data-id="${escapeHtml(p.id)}"
+          aria-label="Giảm số lượng ${escapeHtml(p.name)}"
+        >
+          −
+        </button>
+        <span class="stepper-count active tabular-num">${qty}</span>
+        <button
+          type="button"
+          class="stepper-btn btn-inc"
+          data-id="${escapeHtml(p.id)}"
+          aria-label="Tăng số lượng ${escapeHtml(p.name)}"
+        >
+          +
+        </button>
+      </div>
+    `;
+  }
+
+  private attachCardFooterEvents(scope: Element): void {
+    scope.querySelectorAll('.btn-inc').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const id = (btn as HTMLElement).getAttribute('data-id');
@@ -384,7 +490,7 @@ export class MainPosPage {
       });
     });
 
-    gridContainer.querySelectorAll('.btn-dec').forEach((btn) => {
+    scope.querySelectorAll('.btn-dec').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const id = (btn as HTMLElement).getAttribute('data-id');
@@ -422,6 +528,7 @@ export class MainPosPage {
   private incrementProduct(productId: string): void {
     const current = this.cart.get(productId) || 0;
     this.cart.set(productId, current + 1);
+    this.lastTouchedProductId = productId;
     this.updateCardUi(productId);
     this.updateSummaryPanel();
   }
@@ -430,8 +537,10 @@ export class MainPosPage {
     const current = this.cart.get(productId) || 0;
     if (current <= 1) {
       this.cart.delete(productId);
+      this.lastTouchedProductId = null;
     } else {
       this.cart.set(productId, current - 1);
+      this.lastTouchedProductId = productId;
     }
     this.updateCardUi(productId);
     this.updateSummaryPanel();
@@ -440,8 +549,10 @@ export class MainPosPage {
   private setProductQuantity(productId: string, qty: number): void {
     if (qty <= 0) {
       this.cart.delete(productId);
+      this.lastTouchedProductId = null;
     } else {
       this.cart.set(productId, qty);
+      this.lastTouchedProductId = productId;
     }
     this.updateCardUi(productId);
     this.updateSummaryPanel();
@@ -451,31 +562,23 @@ export class MainPosPage {
     const card = this.container.querySelector(`.pos-product-card[data-product-id="${productId}"]`);
     if (!card) return;
 
+    const prod = this.products.find((p) => p.id === productId);
+    if (!prod) return;
+
     const qty = this.cart.get(productId) || 0;
-    const isSelected = qty > 0;
+    card.classList.toggle('selected', qty > 0);
 
-    if (isSelected) {
-      card.classList.add('selected');
-    } else {
-      card.classList.remove('selected');
-    }
-
-    const countEl = card.querySelector('.stepper-count');
-    if (countEl) {
-      countEl.textContent = String(qty);
-      if (qty > 0) countEl.classList.add('active');
-      else countEl.classList.remove('active');
-    }
-
-    const decBtn = card.querySelector('.btn-dec') as HTMLButtonElement;
-    if (decBtn) {
-      decBtn.disabled = qty === 0;
+    const footer = card.querySelector('.pos-card-footer');
+    if (footer) {
+      footer.innerHTML = this.renderCardActionControls(prod, qty);
+      this.attachCardFooterEvents(footer);
     }
   }
 
   private updateSummaryPanel(): void {
     const cartItemsEl = this.container.querySelector('#pos-cart-items');
     const badgeEl = this.container.querySelector('#pos-total-items-badge');
+    const resetCartBtn = this.container.querySelector('#pos-btn-reset-cart') as HTMLButtonElement | null;
     const subtotalEl = this.container.querySelector('#pos-subtotal-val');
     const discountAmountEl = this.container.querySelector('#pos-discount-amount-val');
     const finalTotalEl = this.container.querySelector('#pos-final-total-val');
@@ -484,32 +587,35 @@ export class MainPosPage {
     const discountAppliedRow = this.container.querySelector('#pos-discount-applied-row') as HTMLElement;
 
     const items: Array<{ product: Product; quantity: number }> = [];
-    let totalCakes = 0;
+    let totalCount = 0;
     let subtotal = 0;
 
     for (const [pId, qty] of this.cart.entries()) {
       const prod = this.products.find((p) => p.id === pId);
       if (prod && qty > 0) {
         items.push({ product: prod, quantity: qty });
-        totalCakes += qty;
+        totalCount += qty;
         subtotal += prod.unitPrice * qty;
       }
     }
 
     if (badgeEl) {
-      badgeEl.textContent = `${totalCakes} món`;
+      badgeEl.textContent = `${totalCount} món`;
+    }
+    if (resetCartBtn) {
+      resetCartBtn.disabled = items.length === 0;
     }
 
-    // Render cart item rows
     if (cartItemsEl) {
+      cartItemsEl.classList.toggle('is-empty', items.length === 0);
+
       if (items.length === 0) {
         cartItemsEl.innerHTML = `
-          <div class="pos-cart-empty">
-            <div class="pos-cart-empty-icon">${icons.orders}</div>
-            <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 4px;">Chưa chọn sản phẩm nào</div>
-            <div style="font-size: 12px; color: var(--text-muted); line-height: 1.5;">
-              Bấm vào thẻ sản phẩm hoặc nút <strong>+</strong> bên trái để thêm vào đơn
-            </div>
+          <div class="pos-cart-empty-compact">
+            <div class="pos-cart-empty-title">Chưa có sản phẩm trong đơn</div>
+            <p class="pos-cart-empty-hint">
+              Bấm vào thẻ bên trái để thêm nhanh, sau đó chọn giảm giá hoặc lưu đơn ngay.
+            </p>
           </div>
         `;
       } else {
@@ -517,35 +623,46 @@ export class MainPosPage {
           .map(({ product, quantity }) => {
             const lineTotal = product.unitPrice * quantity;
             const unitLabel = getProductUnitLabel(product);
-            const pricePerUnit = unitLabel ? `${formatCurrency(product.unitPrice)} / ${escapeHtml(unitLabel)}` : formatCurrency(product.unitPrice);
+            const unitSuffix = unitLabel ? ` / ${escapeHtml(unitLabel)}` : '';
+            const justAdded = this.lastTouchedProductId === product.id;
+
             return `
-              <div class="pos-cart-row" data-cart-id="${escapeHtml(product.id)}">
+              <div class="pos-cart-row ${justAdded ? 'is-just-added' : ''}" data-cart-id="${escapeHtml(product.id)}">
                 <div class="pos-cart-row-info">
                   <div class="pos-cart-row-name" title="${escapeHtml(product.name)}">${escapeHtml(product.name)}</div>
-                  <div class="pos-cart-row-price">${pricePerUnit}</div>
+                  <button
+                    type="button"
+                    class="btn-cart-del"
+                    data-id="${escapeHtml(product.id)}"
+                    title="Bỏ sản phẩm này"
+                    aria-label="Bỏ ${escapeHtml(product.name)}"
+                  >✕</button>
                 </div>
 
                 <div class="pos-cart-row-controls">
+                  <span class="pos-cart-row-price tabular-num">${formatCurrency(product.unitPrice)}${unitSuffix}</span>
+
                   <div class="pos-cart-row-stepper">
-                    <button type="button" class="btn-cart-dec" data-id="${escapeHtml(product.id)}" aria-label="Giảm">−</button>
-                    <span class="cart-qty">${quantity}</span>
-                    <button type="button" class="btn-cart-inc" data-id="${escapeHtml(product.id)}" aria-label="Tăng">+</button>
+                    <button type="button" class="btn-cart-dec" data-id="${escapeHtml(product.id)}" aria-label="Giảm ${escapeHtml(product.name)}">−</button>
+                    <span class="cart-qty tabular-num">${quantity}</span>
+                    <button type="button" class="btn-cart-inc" data-id="${escapeHtml(product.id)}" aria-label="Tăng ${escapeHtml(product.name)}">+</button>
                   </div>
 
-                  <div class="pos-cart-row-total">
+                  <div class="pos-cart-row-total tabular-num">
                     ${formatCurrency(lineTotal)}
                   </div>
-
-                  <button type="button" class="btn-cart-del" data-id="${escapeHtml(product.id)}" title="Xóa món này" aria-label="Xóa món này">
-                    ✕
-                  </button>
                 </div>
               </div>
             `;
           })
           .join('');
 
-        // Attach cart row events
+        // Scroll newly touched item into view gently when cart is long
+        if (this.lastTouchedProductId) {
+          const touchedEl = cartItemsEl.querySelector(`[data-cart-id="${this.lastTouchedProductId}"]`);
+          touchedEl?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        }
+
         cartItemsEl.querySelectorAll('.btn-cart-inc').forEach((btn) => {
           btn.addEventListener('click', () => {
             const id = (btn as HTMLElement).getAttribute('data-id');
@@ -584,6 +701,9 @@ export class MainPosPage {
       if (this.discountValue > 0 && this.discountValue < subtotal) {
         discountAmount = subtotal - this.discountValue;
         finalTotal = this.discountValue;
+      } else if (this.discountValue === 0 && (this.container.querySelector('#pos-discount-input') as HTMLInputElement)?.value === '0') {
+        discountAmount = subtotal;
+        finalTotal = 0;
       } else {
         discountAmount = 0;
         finalTotal = subtotal;
@@ -592,22 +712,15 @@ export class MainPosPage {
 
     if (subtotalEl) subtotalEl.textContent = formatCurrency(subtotal);
     if (finalTotalEl) finalTotalEl.textContent = formatCurrency(finalTotal);
-
-    if (discountAmountEl) {
-      discountAmountEl.textContent = `-${formatCurrency(discountAmount)}`;
-    }
+    if (discountAmountEl) discountAmountEl.textContent = `-${formatCurrency(discountAmount)}`;
 
     if (discountAppliedRow) {
-      if (this.discountType !== 'none' && discountAmount > 0) {
-        discountAppliedRow.style.display = 'flex';
-      } else {
-        discountAppliedRow.style.display = 'none';
-      }
+      discountAppliedRow.style.display = this.discountType !== 'none' && discountAmount > 0 ? 'flex' : 'none';
     }
 
     if (savingsEl) {
       if (discountAmount > 0) {
-        savingsEl.textContent = `Tiết kiệm: ${formatCurrency(discountAmount)}`;
+        savingsEl.textContent = `Đã giảm ${formatCurrency(discountAmount)}`;
         savingsEl.style.display = 'block';
       } else {
         savingsEl.style.display = 'none';
@@ -637,47 +750,42 @@ export class MainPosPage {
       `;
     }
     if (this.discountType === 'target_total') {
-      return `
-        <span style="font-size: 11px; color: var(--text-muted);">Nhập số tiền chẵn khách cần trả</span>
-      `;
+      return `<span class="field-hint" style="margin-top: 0;">Nhập tổng giá chốt muốn thu</span>`;
     }
     return '';
   }
 
   private getDiscountPlaceholder(): string {
-    if (this.discountType === 'percent') return 'Ví dụ: 10';
-    if (this.discountType === 'amount') return 'Ví dụ: 50000';
-    if (this.discountType === 'target_total') return 'Ví dụ: 300000';
+    if (this.discountType === 'percent') return 'VD: 10';
+    if (this.discountType === 'amount') return 'VD: 30000';
+    if (this.discountType === 'target_total') return 'VD: 300000';
     return '';
   }
 
   private getDiscountUnit(): string {
     if (this.discountType === 'percent') return '%';
-    if (this.discountType === 'amount') return 'đ';
-    if (this.discountType === 'target_total') return 'đ';
+    if (this.discountType === 'amount' || this.discountType === 'target_total') return '₫';
     return '';
   }
 
   private attachEvents(): void {
-    // Search input
     const searchInput = this.container.querySelector('#pos-search-input') as HTMLInputElement;
+    const clearBtn = this.container.querySelector('#pos-btn-clear-search') as HTMLElement | null;
+
     searchInput?.addEventListener('input', () => {
       this.searchQuery = searchInput.value;
-      const clearBtn = this.container.querySelector('#pos-btn-clear-search');
-      if (clearBtn) {
-        (clearBtn as HTMLElement).style.display = this.searchQuery ? 'block' : 'none';
-      }
+      if (clearBtn) clearBtn.style.display = this.searchQuery ? 'flex' : 'none';
       this.renderProductsGrid();
     });
 
-    this.container.querySelector('#pos-btn-clear-search')?.addEventListener('click', () => {
+    clearBtn?.addEventListener('click', () => {
       this.searchQuery = '';
-      if (searchInput) searchInput.value = '';
+      if (searchInput) {
+        searchInput.value = '';
+        searchInput.focus();
+      }
+      if (clearBtn) clearBtn.style.display = 'none';
       this.renderProductsGrid();
-    });
-
-    this.container.querySelector('#pos-view-history-btn')?.addEventListener('click', () => {
-      this.onNavigate('orders');
     });
 
     // Category pills
@@ -686,25 +794,30 @@ export class MainPosPage {
         const cat = (e.currentTarget as HTMLElement).getAttribute('data-cat') || 'all';
         this.selectedCategory = cat;
 
-        this.container.querySelectorAll('.pos-cat-pill').forEach((p) => p.classList.remove('active'));
-        (e.currentTarget as HTMLElement).classList.add('active');
+        this.container.querySelectorAll('.pos-cat-pill').forEach((p) => {
+          const isActive = p === e.currentTarget;
+          p.classList.toggle('active', isActive);
+          p.setAttribute('aria-selected', String(isActive));
+        });
 
         this.renderProductsGrid();
       });
     });
 
-    // Reset cart button
+    // Reset cart
     this.container.querySelector('#pos-btn-reset-cart')?.addEventListener('click', () => {
       if (this.cart.size === 0) return;
       this.cart.clear();
+      this.lastTouchedProductId = null;
       this.discountType = 'none';
       this.discountValue = 0;
+      this.renderLayout();
       this.renderProductsGrid();
       this.updateSummaryPanel();
-      toast.show('Thông báo', 'Đã xóa trắng giỏ hàng.', 'info');
+      toast.show('Đã xóa giỏ', 'Giỏ đơn hàng đã được đặt lại.', 'info');
     });
 
-    // Discount mode tabs
+    // Discount tabs
     this.container.querySelectorAll('.discount-tab-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         const type = (e.currentTarget as HTMLElement).getAttribute('data-type') as DiscountType;
@@ -724,7 +837,7 @@ export class MainPosPage {
         if (type === 'none') {
           if (inputArea) inputArea.style.display = 'none';
         } else {
-          if (inputArea) inputArea.style.display = 'block';
+          if (inputArea) inputArea.style.display = 'flex';
           if (input) {
             input.value = '';
             input.placeholder = this.getDiscountPlaceholder();
@@ -741,7 +854,6 @@ export class MainPosPage {
       });
     });
 
-    // Discount input change
     const discountInput = this.container.querySelector('#pos-discount-input') as HTMLInputElement;
     discountInput?.addEventListener('input', () => {
       this.discountValue = Math.max(0, Number(discountInput.value) || 0);
@@ -750,39 +862,45 @@ export class MainPosPage {
 
     this.attachChipEvents();
 
-    // Customer form toggle
+    // Customer section toggle
     const toggleCustomerBtn = this.container.querySelector('#pos-btn-toggle-customer');
     const customerForm = this.container.querySelector('#pos-customer-form') as HTMLElement;
     const customerArrow = this.container.querySelector('#pos-customer-arrow');
 
     toggleCustomerBtn?.addEventListener('click', () => {
       this.showCustomerDetails = !this.showCustomerDetails;
-      if (customerForm) {
-        customerForm.style.display = this.showCustomerDetails ? 'block' : 'none';
-      }
-      if (customerArrow) {
-        customerArrow.textContent = this.showCustomerDetails ? '▲' : '▼';
-      }
+      toggleCustomerBtn.setAttribute('aria-expanded', String(this.showCustomerDetails));
+      if (customerForm) customerForm.style.display = this.showCustomerDetails ? 'block' : 'none';
+      if (customerArrow) customerArrow.textContent = this.showCustomerDetails ? '▲' : '▼';
     });
 
-    // Customer name autocomplete
     const nameInput = this.container.querySelector('#pos-input-customer-name') as HTMLInputElement;
     const phoneInput = this.container.querySelector('#pos-input-customer-phone') as HTMLInputElement;
     const addressInput = this.container.querySelector('#pos-input-customer-address') as HTMLInputElement;
     const noteInput = this.container.querySelector('#pos-input-order-note') as HTMLInputElement;
     const dropdown = this.container.querySelector('#pos-customer-dropdown') as HTMLElement;
 
+    const refreshCustomerToggleLabel = () => {
+      const lbl = this.container.querySelector('#pos-customer-toggle-label span');
+      if (lbl) {
+        lbl.innerHTML = this.customerName.trim()
+          ? `Khách: <strong>${escapeHtml(this.customerName.trim())}</strong>`
+          : 'Thông tin khách & ghi chú (tùy chọn)';
+      }
+    };
+
     nameInput?.addEventListener('input', () => {
       this.customerName = nameInput.value;
       this.selectedCustomerId = undefined;
+      refreshCustomerToggleLabel();
       const suggestions = customerService.searchCustomers(this.customerName, 5);
-      this.renderCustomerAutocomplete(suggestions, dropdown, phoneInput, addressInput);
+      this.renderCustomerAutocomplete(suggestions, dropdown, phoneInput, addressInput, refreshCustomerToggleLabel);
     });
 
     nameInput?.addEventListener('focus', () => {
       if (this.customerName.trim()) {
         const suggestions = customerService.searchCustomers(this.customerName, 5);
-        this.renderCustomerAutocomplete(suggestions, dropdown, phoneInput, addressInput);
+        this.renderCustomerAutocomplete(suggestions, dropdown, phoneInput, addressInput, refreshCustomerToggleLabel);
       }
     });
 
@@ -790,7 +908,7 @@ export class MainPosPage {
       this.customerPhone = phoneInput.value;
       if (!this.customerName) {
         const suggestions = customerService.searchCustomers(this.customerPhone, 5);
-        this.renderCustomerAutocomplete(suggestions, dropdown, phoneInput, addressInput);
+        this.renderCustomerAutocomplete(suggestions, dropdown, phoneInput, addressInput, refreshCustomerToggleLabel);
       }
     });
 
@@ -802,7 +920,6 @@ export class MainPosPage {
       this.orderNote = noteInput.value;
     });
 
-    // Close autocomplete on click outside (clean up previous listener to prevent leaks)
     if (this.boundOutsideClick) {
       document.removeEventListener('click', this.boundOutsideClick);
     }
@@ -813,9 +930,7 @@ export class MainPosPage {
     };
     document.addEventListener('click', this.boundOutsideClick);
 
-    // Create Order button
-    const createBtn = this.container.querySelector('#pos-btn-create-order');
-    createBtn?.addEventListener('click', () => {
+    this.container.querySelector('#pos-btn-create-order')?.addEventListener('click', () => {
       this.handleCreateOrder();
     });
   }
@@ -839,7 +954,8 @@ export class MainPosPage {
     suggestions: Customer[],
     dropdown: HTMLElement,
     phoneInput: HTMLInputElement,
-    addressInput: HTMLInputElement
+    addressInput: HTMLInputElement,
+    onSelected?: () => void
   ): void {
     if (!dropdown) return;
 
@@ -853,9 +969,9 @@ export class MainPosPage {
         (c) => `
         <div class="autocomplete-item" data-id="${escapeHtml(c.id)}">
           <div style="font-weight: 700; color: var(--text-primary);">${escapeHtml(c.name)}</div>
-          <div style="font-size: 11px; color: var(--text-muted);">
+          <div style="font-size: 11.5px; color: var(--text-muted);">
             ${c.phone ? `SĐT: ${escapeHtml(c.phone)}` : ''}
-            ${c.address ? ` • Đ/c: ${escapeHtml(c.address)}` : ''}
+            ${c.address ? ` • ${escapeHtml(c.address)}` : ''}
           </div>
         </div>
       `
@@ -880,7 +996,8 @@ export class MainPosPage {
           if (addressInput) addressInput.value = cust.address || '';
 
           dropdown.style.display = 'none';
-          toast.show('Khách quen', `Đã chọn khách hàng: ${cust.name}`, 'info');
+          onSelected?.();
+          toast.show('Đã chọn khách cũ', cust.name, 'info');
         }
       });
     });
@@ -889,7 +1006,6 @@ export class MainPosPage {
   private async handleCreateOrder(): Promise<void> {
     if (this.isSubmitting) return;
 
-    // Build order items
     const orderItems: OrderItem[] = [];
     for (const [pId, qty] of this.cart.entries()) {
       const prod = this.products.find((p) => p.id === pId);
@@ -913,12 +1029,13 @@ export class MainPosPage {
       return;
     }
 
+    const createBtn = this.container.querySelector('#pos-btn-create-order') as HTMLButtonElement | null;
+
     try {
       this.isSubmitting = true;
-      const createBtn = this.container.querySelector('#pos-btn-create-order') as HTMLButtonElement;
       if (createBtn) {
         createBtn.disabled = true;
-        createBtn.innerHTML = `<span>⏳ Đang ghi nhận...</span>`;
+        createBtn.innerHTML = `<span>Đang lưu đơn...</span>`;
       }
 
       const newOrder = await orderService.addOrder({
@@ -939,15 +1056,14 @@ export class MainPosPage {
         note: this.orderNote.trim() || undefined,
       });
 
-      // Show success toast with view link
       toast.show(
-        'Tạo đơn thành công!',
-        `Đơn ${newOrder.id} • ${formatCurrency(newOrder.finalTotal || newOrder.total)} đã được ghi nhận.`,
+        'Đã lưu đơn hàng',
+        `Đơn ${newOrder.id} • ${formatCurrency(newOrder.finalTotal)} đã được ghi vào sổ.`,
         'success'
       );
 
-      // Reset cart and form
       this.cart.clear();
+      this.lastTouchedProductId = null;
       this.discountType = 'none';
       this.discountValue = 0;
       this.customerName = '';
@@ -957,11 +1073,14 @@ export class MainPosPage {
       this.selectedCustomerId = undefined;
       this.showCustomerDetails = false;
 
-      // Re-render UI
-      this.render();
+      await this.render();
     } catch (err) {
       console.error('Lỗi khi tạo đơn hàng:', err);
-      toast.show('Lỗi', `Không thể tạo đơn hàng: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      toast.show('Lỗi lưu đơn', err instanceof Error ? err.message : String(err), 'error');
+      if (createBtn) {
+        createBtn.disabled = false;
+        createBtn.innerHTML = `${icons.check} <span>TẠO ĐƠN HÀNG</span>`;
+      }
     } finally {
       this.isSubmitting = false;
     }

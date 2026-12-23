@@ -35,42 +35,27 @@ export class CustomersPage {
 
     this.container.innerHTML = `
       <div class="customers-page">
-        <!-- Header -->
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; flex-wrap: wrap; gap: 12px;">
-          <div>
-            <h2 style="font-size: 22px; font-weight: 800; color: var(--text-primary); letter-spacing: -0.5px;">
-              Quản lý Khách hàng
-            </h2>
-            <p style="font-size: 13px; color: var(--text-muted); margin-top: 2px;">
-              Danh bạ người mua, theo dõi số đơn và mức độ thân thiết của khách hàng
-            </p>
-          </div>
-          <button class="btn btn-primary" id="btn-add-customer">
-            ${icons.plus} <span>Thêm khách hàng mới</span>
-          </button>
-        </div>
-
         <!-- Quick Summary Mini Cards -->
-        <div class="analytics-metrics-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 20px;">
+        <div class="analytics-metrics-grid" style="grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); margin-bottom: 16px;">
           <div class="metric-card">
             <div class="metric-title">Tổng số khách hàng</div>
             <div class="metric-value" style="font-size: 24px; color: var(--primary);">${stats.totalCustomers}</div>
             <div class="metric-subtext">Đã lưu trong danh bạ</div>
           </div>
           <div class="metric-card">
-            <div class="metric-title">Khách quen (>1 đơn)</div>
-            <div class="metric-value" style="font-size: 24px; color: #15803d;">${stats.repeatCustomers}</div>
+            <div class="metric-title">Khách mua nhiều lần</div>
+            <div class="metric-value" style="font-size: 24px; color: var(--success);">${stats.repeatCustomers}</div>
             <div class="metric-subtext">Tỷ lệ: ${stats.repeatRate}%</div>
           </div>
           <div class="metric-card">
-            <div class="metric-title">Khách hàng VIP</div>
+            <div class="metric-title">Khách chi tiêu cao</div>
             <div class="metric-value" style="font-size: 24px; color: var(--accent);">${stats.vipCustomers}</div>
-            <div class="metric-subtext">Chi tiêu trên 500.000đ</div>
+            <div class="metric-subtext">Tổng đơn từ 500.000 ₫</div>
           </div>
         </div>
 
-        <!-- Search Bar -->
-        <div class="filter-bar" style="margin-bottom: 16px;">
+        <!-- Carbon-style unified Search & Action Toolbar -->
+        <div class="filter-bar" style="margin-bottom: 14px;">
           <div class="search-input-wrap" style="flex: 1;">
             <span class="search-icon">${icons.search}</span>
             <input
@@ -82,12 +67,15 @@ export class CustomersPage {
             />
             ${
               this.searchQuery
-                ? `<button class="btn-clear-search" id="btn-clear-customer-search">✕</button>`
+                ? `<button class="btn-clear-search" id="btn-clear-customer-search" type="button">✕</button>`
                 : ''
             }
           </div>
-          <button class="btn btn-secondary btn-sm" id="btn-reset-customer-search">
+          <button class="btn btn-secondary btn-sm" id="btn-reset-customer-search" type="button">
             ${icons.refresh} <span>Đặt lại</span>
+          </button>
+          <button class="btn btn-primary btn-sm" id="btn-add-customer" type="button">
+            ${icons.plus} <span>Thêm khách hàng</span>
           </button>
         </div>
 
