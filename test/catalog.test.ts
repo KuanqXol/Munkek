@@ -74,6 +74,37 @@ describe('Multi-Category Catalog & Backward Compatibility (Product model)', () =
     }
   });
 
+  test('keeps the previous photo path if saving a product fails', async (t) => {
+    const { productService } = await import('../src/services/productService.ts');
+    const { storageService } = await import('../src/services/storageService.ts');
+    const product = await productService.addProduct({
+      name: 'Sản phẩm thử đường dẫn ảnh',
+      unitPrice: 25000,
+      imageUrl: 'images/original.jpg',
+    });
+    const mockSave = t.mock.method(storageService, 'saveProducts', async () => {
+      throw new Error('Lỗi ghi thử nghiệm');
+    });
+
+    try {
+      await assert.rejects(
+        productService.updateProduct(product.id, { imageUrl: 'images/replacement.jpg' }),
+        /Lỗi ghi thử nghiệm/
+      );
+      assert.equal((await productService.getProductById(product.id))?.imageUrl, 'images/original.jpg');
+    } finally {
+      mockSave.mock.restore();
+    }
+
+    try {
+      await productService.updateProduct(product.id, { imageUrl: 'images/replacement.jpg' });
+      await productService.init();
+      assert.equal((await productService.getProductById(product.id))?.imageUrl, 'images/replacement.jpg');
+    } finally {
+      await productService.deleteProduct(product.id);
+    }
+  });
+
   test('legacy mooncake products without category or unit remain readable and keep specialty attributes', () => {
     const legacyBaked = normalizeProduct({
       id: 'BTT-01',

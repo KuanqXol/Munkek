@@ -14,6 +14,7 @@ import { removeVietnameseTones } from '../utils/formatters.ts';
 class ProductService {
   private products: Product[] = [];
   private isInitialized = false;
+  private pendingChange = Promise.resolve();
 
   public async init(): Promise<Product[]> {
     const raw = await storageService.loadProducts();
@@ -26,6 +27,21 @@ class ProductService {
     if (!this.isInitialized) {
       await this.init();
     }
+  }
+
+  private changeProducts<T extends Product | boolean>(change: (products: Product[]) => T): Promise<T> {
+    const operation = this.pendingChange.then(async () => {
+      await this.ensureLoaded();
+      const products = [...this.products];
+      const result = change(products);
+      if (result !== false) {
+        await storageService.saveProducts(products);
+        this.products = products;
+      }
+      return result;
+    });
+    this.pendingChange = operation.then(() => {}, () => {});
+    return operation;
   }
 
   public async getAllProducts(): Promise<Product[]> {
@@ -102,102 +118,99 @@ class ProductService {
   }
 
   public async addProduct(input: Partial<Product> & { name: string; unitPrice: number }): Promise<Product> {
-    await this.ensureLoaded();
+    return this.changeProducts((products) => {
+      const cleanCategory = input.category?.trim() || undefined;
+      const cleanUnit = input.unit?.trim() || undefined;
+      const resolvedType = input.type || (cleanCategory ? inferProductTypeFromCategory(cleanCategory, 'other') : undefined);
 
-    const cleanCategory = input.category?.trim() || undefined;
-    const cleanUnit = input.unit?.trim() || undefined;
-    const resolvedType = input.type || (cleanCategory ? inferProductTypeFromCategory(cleanCategory, 'other') : undefined);
+      const newProduct: Product = normalizeProduct(
+        {
+          ...input,
+          id: input.id || this.generateNextId(resolvedType || 'other', cleanCategory),
+          name: input.name.trim(),
+          unitPrice: Math.max(0, Number(input.unitPrice) || 0),
+          costPrice:
+            input.costPrice !== undefined && input.costPrice !== null
+              ? Math.max(0, Number(input.costPrice))
+              : undefined,
+          imageUrl: input.imageUrl ? input.imageUrl.trim() : undefined,
+          category: cleanCategory,
+          unit: cleanUnit,
+          type: resolvedType,
+          eggCount: input.eggCount !== undefined ? Math.max(0, Number(input.eggCount)) : undefined,
+          weight: input.weight !== undefined && Number(input.weight) > 0 ? Number(input.weight) : undefined,
+          isAvailable: input.isAvailable !== false,
+          isVisible: input.isVisible !== false,
+          sortOrder: input.sortOrder ?? products.length + 1,
+          description: input.description ? input.description.trim() : undefined,
+        },
+        products.length
+      );
 
-    const newProduct: Product = normalizeProduct(
-      {
-        ...input,
-        id: input.id || this.generateNextId(resolvedType || 'other', cleanCategory),
-        name: input.name.trim(),
-        unitPrice: Math.max(0, Number(input.unitPrice) || 0),
-        costPrice:
-          input.costPrice !== undefined && input.costPrice !== null
-            ? Math.max(0, Number(input.costPrice))
-            : undefined,
-        imageUrl: input.imageUrl ? input.imageUrl.trim() : undefined,
-        category: cleanCategory,
-        unit: cleanUnit,
-        type: resolvedType,
-        eggCount: input.eggCount !== undefined ? Math.max(0, Number(input.eggCount)) : undefined,
-        weight: input.weight !== undefined && Number(input.weight) > 0 ? Number(input.weight) : undefined,
-        isAvailable: input.isAvailable !== false,
-        isVisible: input.isVisible !== false,
-        sortOrder: input.sortOrder ?? this.products.length + 1,
-        description: input.description ? input.description.trim() : undefined,
-      },
-      this.products.length
-    );
-
-    this.products.push(newProduct);
-    await storageService.saveProducts(this.products);
-    return newProduct;
+      products.push(newProduct);
+      return newProduct;
+    });
   }
 
   public async updateProduct(id: string, input: Partial<Product>): Promise<Product> {
-    await this.ensureLoaded();
+    return this.changeProducts((products) => {
+      const index = products.findIndex((p) => p.id === id);
+      if (index === -1) {
+        throw new Error(`Không tìm thấy sản phẩm có mã ${id}`);
+      }
 
-    const index = this.products.findIndex((p) => p.id === id);
-    if (index === -1) {
-      throw new Error(`Không tìm thấy sản phẩm có mã ${id}`);
-    }
+      const existing = products[index];
+      const nextCategory = input.category !== undefined ? (input.category.trim() || undefined) : existing.category;
+      const nextUnit = input.unit !== undefined ? (input.unit.trim() || undefined) : existing.unit;
 
-    const existing = this.products[index];
-    const nextCategory = input.category !== undefined ? (input.category.trim() || undefined) : existing.category;
-    const nextUnit = input.unit !== undefined ? (input.unit.trim() || undefined) : existing.unit;
+      const merged: Record<string, unknown> = {
+        ...existing,
+        ...input,
+        id, // keep ID unchanged
+        category: nextCategory,
+        unit: nextUnit,
+      };
 
-    const merged: Record<string, unknown> = {
-      ...existing,
-      ...input,
-      id, // keep ID unchanged
-      category: nextCategory,
-      unit: nextUnit,
-    };
+      // Preserve explicit clearing of optional attributes
+      if ('weight' in input && (input.weight === undefined || Number(input.weight) <= 0)) {
+        delete merged.weight;
+      }
+      if ('eggCount' in input && input.eggCount === undefined) {
+        delete merged.eggCount;
+      }
+      if ('costPrice' in input && input.costPrice === undefined) {
+        delete merged.costPrice;
+      }
+      if ('imageUrl' in input && !input.imageUrl) {
+        delete merged.imageUrl;
+      }
+      if ('description' in input && !input.description) {
+        delete merged.description;
+      }
 
-    // Preserve explicit clearing of optional attributes
-    if ('weight' in input && (input.weight === undefined || Number(input.weight) <= 0)) {
-      delete merged.weight;
-    }
-    if ('eggCount' in input && input.eggCount === undefined) {
-      delete merged.eggCount;
-    }
-    if ('costPrice' in input && input.costPrice === undefined) {
-      delete merged.costPrice;
-    }
-    if ('imageUrl' in input && !input.imageUrl) {
-      delete merged.imageUrl;
-    }
-    if ('description' in input && !input.description) {
-      delete merged.description;
-    }
-
-    const updated = normalizeProduct(merged, index);
-    this.products[index] = updated;
-    await storageService.saveProducts(this.products);
-    return updated;
+      const updated = normalizeProduct(merged, index);
+      products[index] = updated;
+      return updated;
+    });
   }
 
   public async deleteProduct(id: string): Promise<boolean> {
-    await this.ensureLoaded();
-
-    const index = this.products.findIndex((p) => p.id === id);
-    if (index === -1) return false;
-
-    this.products.splice(index, 1);
-    await storageService.saveProducts(this.products);
-    return true;
+    return this.changeProducts((products) => {
+      const index = products.findIndex((product) => product.id === id);
+      if (index === -1) return false;
+      products.splice(index, 1);
+      return true;
+    });
   }
 
   public async toggleVisibility(id: string): Promise<boolean> {
-    await this.ensureLoaded();
-    const p = this.products.find((prod) => prod.id === id);
-    if (!p) return false;
-    p.isVisible = p.isVisible === false ? true : false;
-    await storageService.saveProducts(this.products);
-    return p.isVisible;
+    return this.changeProducts((products) => {
+      const index = products.findIndex((product) => product.id === id);
+      if (index === -1) return false;
+      const product = products[index];
+      products[index] = { ...product, isVisible: product.isVisible === false };
+      return true;
+    });
   }
 
   /**

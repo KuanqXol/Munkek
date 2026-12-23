@@ -325,6 +325,8 @@ export class ProductsPage {
     let selectedImageRef = existing?.imageUrl;
     let selectedImagePreset = getProductImagePreset(existing ?? {});
     let previewPhotoUrl = await imageService.resolveImageUrl(selectedImageRef);
+    let pendingPhoto: Blob | undefined;
+    let savingProduct = false;
 
     const currentCategory = existing
       ? existing.category || (existing.type && existing.type !== 'other' ? getProductCategoryLabel(existing) : '')
@@ -353,15 +355,28 @@ export class ProductsPage {
             <input type="file" id="prod-file-input" accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml" style="display: none;" />
 
             <fieldset class="product-image-presets">
-              <legend>Hình mặc định</legend>
+              <legend>Hình sản phẩm</legend>
               <div class="product-image-options">
                 ${Object.entries(PRODUCT_IMAGE_PRESETS).map(([key, preset]) => `
                   <label class="product-image-option">
-                    <input type="radio" name="product-image-preset" value="${key}" ${selectedImagePreset === key ? 'checked' : ''} />
+                    <input type="radio" name="product-image-preset" value="${key}" ${!selectedImageRef && selectedImagePreset === key ? 'checked' : ''} />
                     <img src="${preset.url}" alt="" width="768" height="576" />
                     <span>${preset.label}</span>
                   </label>
                 `).join('')}
+                <button
+                  type="button"
+                  id="btn-pick-prod-img"
+                  class="product-image-option product-image-custom"
+                  aria-label="Chọn ảnh cho sản phẩm"
+                  aria-pressed="${Boolean(selectedImageRef)}"
+                >
+                  <span class="product-image-upload-frame" aria-hidden="true">
+                    <img id="prod-img-preview" alt="" ${previewPhotoUrl ? `src="${escapeHtml(previewPhotoUrl)}"` : 'hidden'} />
+                    <span id="prod-upload-icon" ${previewPhotoUrl ? 'hidden' : ''}>${icons.upload}</span>
+                  </span>
+                  <span>Ảnh riêng</span>
+                </button>
               </div>
             </fieldset>
 
@@ -392,25 +407,6 @@ export class ProductsPage {
                   required
                 />
                 <div class="form-error" id="err-prod-price"></div>
-              </div>
-            </div>
-
-            <!-- Custom photo upload -->
-            <div class="img-upload-box">
-              <div id="prod-img-preview-wrap" class="img-preview-box" title="Bấm để chọn ảnh từ máy hoặc kéo thả ảnh vào đây">
-                <img id="prod-img-preview" src="${escapeHtml(previewPhotoUrl ?? PRODUCT_IMAGE_PRESETS[selectedImagePreset].url)}" alt="Ảnh đang dùng cho sản phẩm" />
-              </div>
-              <div class="product-photo-controls">
-                <div class="product-photo-label">Ảnh sản phẩm (tùy chọn)</div>
-                <p class="product-photo-hint">Chọn hoặc kéo thả ảnh từ máy. Ảnh này được ưu tiên hiển thị.</p>
-                <div class="product-photo-actions">
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-prod-img">
-                    Chọn ảnh từ máy
-                  </button>
-                  <button type="button" class="btn btn-secondary btn-sm product-photo-clear" id="btn-clear-prod-img" ${selectedImageRef ? '' : 'hidden'}>
-                    Xóa ảnh
-                  </button>
-                </div>
               </div>
             </div>
 
@@ -550,6 +546,7 @@ export class ProductsPage {
     document.body.appendChild(overlay);
 
     const close = () => {
+      if (savingProduct) return;
       document.removeEventListener('keydown', handleKeyDown);
       if (overlay.parentElement) {
         overlay.parentElement.removeChild(overlay);
@@ -600,14 +597,23 @@ export class ProductsPage {
 
     const fileInput = overlay.querySelector('#prod-file-input') as HTMLInputElement;
     const previewEl = overlay.querySelector('#prod-img-preview') as HTMLImageElement;
-    const previewWrap = overlay.querySelector('#prod-img-preview-wrap') as HTMLElement;
-    const clearImgBtn = overlay.querySelector('#btn-clear-prod-img') as HTMLButtonElement;
+    const uploadIcon = overlay.querySelector('#prod-upload-icon') as HTMLElement;
+    const uploadButton = overlay.querySelector('#btn-pick-prod-img') as HTMLButtonElement;
+    const imageChoices = overlay.querySelector('.product-image-presets') as HTMLFieldSetElement;
+    const presetInputs = imageChoices.querySelectorAll<HTMLInputElement>('input[name="product-image-preset"]');
     const submitButton = overlay.querySelector('#modal-product-submit') as HTMLButtonElement;
     let imageVersion = 0;
 
     const updateImagePreview = () => {
-      previewEl.src = previewPhotoUrl ?? PRODUCT_IMAGE_PRESETS[selectedImagePreset].url;
-      clearImgBtn.hidden = !selectedImageRef;
+      const hasPhoto = Boolean(selectedImageRef || pendingPhoto);
+      uploadButton.setAttribute('aria-pressed', String(hasPhoto));
+      presetInputs.forEach((input) => {
+        input.checked = !hasPhoto && input.value === selectedImagePreset;
+      });
+      previewEl.hidden = !previewPhotoUrl;
+      uploadIcon.hidden = Boolean(previewPhotoUrl);
+      if (previewPhotoUrl) previewEl.src = previewPhotoUrl;
+      else previewEl.removeAttribute('src');
     };
 
     const showPresetOnError = () => {
@@ -618,24 +624,29 @@ export class ProductsPage {
     previewEl.addEventListener('error', showPresetOnError);
     if (previewEl.complete && previewEl.naturalWidth === 0) showPresetOnError();
 
-    overlay.querySelectorAll<HTMLInputElement>('input[name="product-image-preset"]').forEach((input) => {
+    presetInputs.forEach((input) => {
       input.addEventListener('change', () => {
         if (!isProductImagePreset(input.value)) return;
+        imageVersion++;
         selectedImagePreset = input.value;
+        selectedImageRef = undefined;
+        pendingPhoto = undefined;
+        previewPhotoUrl = undefined;
+        submitButton.disabled = false;
         updateImagePreview();
       });
     });
 
     const handleFile = async (file: File) => {
+      if (savingProduct) return;
       const version = ++imageVersion;
       submitButton.disabled = true;
       try {
-        const optimized = await imageService.optimizeAndConvertFile(file, 600);
+        const prepared = await imageService.prepareProductPhoto(file);
         if (version !== imageVersion || !overlay.isConnected) return;
-        selectedImageRef = optimized;
-        previewPhotoUrl = optimized;
+        pendingPhoto = prepared.blob;
+        previewPhotoUrl = prepared.previewUrl;
         updateImagePreview();
-        toast.show('Thành công', 'Đã tải ảnh sản phẩm.', 'success');
       } catch (err) {
         if (version === imageVersion && overlay.isConnected) {
           toast.show('Lỗi', String(err instanceof Error ? err.message : err), 'error');
@@ -645,34 +656,25 @@ export class ProductsPage {
       }
     };
 
-    overlay.querySelector('#btn-pick-prod-img')?.addEventListener('click', () => fileInput.click());
-    previewWrap?.addEventListener('click', () => fileInput.click());
-    fileInput?.addEventListener('change', () => {
+    uploadButton.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
       const file = fileInput.files?.[0];
       fileInput.value = '';
       if (file) handleFile(file);
     });
 
-    previewWrap?.addEventListener('dragover', (e: Event) => {
+    uploadButton.addEventListener('dragover', (e) => {
       e.preventDefault();
-      previewWrap.style.borderColor = 'var(--primary)';
+      uploadButton.classList.add('is-dragging');
     });
-    previewWrap?.addEventListener('dragleave', () => {
-      previewWrap.style.borderColor = 'var(--border-color)';
+    uploadButton.addEventListener('dragleave', () => {
+      uploadButton.classList.remove('is-dragging');
     });
-    previewWrap?.addEventListener('drop', (e: Event) => {
+    uploadButton.addEventListener('drop', (e) => {
       e.preventDefault();
-      previewWrap.style.borderColor = 'var(--border-color)';
-      const file = (e as DragEvent).dataTransfer?.files?.[0];
-      if (file && file.type.startsWith('image/')) handleFile(file);
-    });
-
-    clearImgBtn.addEventListener('click', () => {
-      imageVersion++;
-      selectedImageRef = undefined;
-      previewPhotoUrl = undefined;
-      submitButton.disabled = false;
-      updateImagePreview();
+      uploadButton.classList.remove('is-dragging');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) handleFile(file);
     });
 
     const form = overlay.querySelector('#product-form') as HTMLFormElement;
@@ -719,46 +721,47 @@ export class ProductsPage {
       const weightVal = weightInput.value.trim() !== '' && Number(weightInput.value) > 0 ? Number(weightInput.value) : undefined;
       const eggVal = eggsInput.value.trim() !== '' && Number(eggsInput.value) >= 0 ? Number(eggsInput.value) : undefined;
 
+      savingProduct = true;
+      submitButton.disabled = true;
+      imageChoices.disabled = true;
+      let unsavedPhotoRef: string | undefined;
       try {
-        if (isEdit && existing) {
-          await productService.updateProduct(existing.id, {
-            name,
-            category,
-            unit,
-            type: derivedType,
-            weight: weightVal,
-            eggCount: eggVal,
-            unitPrice,
-            costPrice: costPriceVal,
-            imageUrl: selectedImageRef,
-            imagePreset: selectedImagePreset,
-            isVisible: visibleInput.value === 'true',
-            description: descInput.value.trim() || undefined,
-          });
+        if (pendingPhoto) unsavedPhotoRef = await imageService.saveProductPhoto(pendingPhoto);
+        const productInput = {
+          name,
+          category,
+          unit,
+          type: derivedType,
+          weight: weightVal,
+          eggCount: eggVal,
+          unitPrice,
+          costPrice: costPriceVal,
+          imageUrl: unsavedPhotoRef ?? selectedImageRef,
+          imagePreset: selectedImagePreset,
+          isVisible: visibleInput.value === 'true',
+          description: descInput.value.trim() || undefined,
+        };
+        if (existing) {
+          await productService.updateProduct(existing.id, productInput);
           toast.show('Thành công', `Đã cập nhật sản phẩm ${existing.id}.`, 'success');
         } else {
-          const created = await productService.addProduct({
-            name,
-            category,
-            unit,
-            type: derivedType,
-            weight: weightVal,
-            eggCount: eggVal,
-            unitPrice,
-            costPrice: costPriceVal,
-            imageUrl: selectedImageRef,
-            imagePreset: selectedImagePreset,
-            isVisible: visibleInput.value === 'true',
-            description: descInput.value.trim() || undefined,
-          });
+          const created = await productService.addProduct(productInput);
           toast.show('Thành công', `Đã thêm "${created.name}" (Mã: ${created.id}).`, 'success');
         }
-
-        close();
-        await this.render();
       } catch (err) {
+        if (unsavedPhotoRef) {
+          await imageService.discardUnsavedProductPhoto(unsavedPhotoRef).catch(console.warn);
+        }
         toast.show('Lỗi', err instanceof Error ? err.message : String(err), 'error');
+        return;
+      } finally {
+        savingProduct = false;
+        submitButton.disabled = false;
+        imageChoices.disabled = false;
       }
+
+      close();
+      await this.render();
     });
   }
 }

@@ -3,10 +3,10 @@ import { removeVietnameseTones } from '../utils/formatters.ts';
 export type ProductType = 'baked' | 'snowskin' | 'box' | 'combo' | 'other';
 
 export const PRODUCT_IMAGE_PRESETS = {
-  cake: { label: 'Bánh', url: '/product-presets/cake.jpg' },
-  lipstick: { label: 'Son', url: '/product-presets/lipstick.jpg' },
-  flower: { label: 'Hoa', url: '/product-presets/flower.jpg' },
-  other: { label: 'Khác', url: '/product-presets/other.jpg' },
+  cake: { label: 'Bánh', url: new URL('../assets/product-presets/cake.jpg', import.meta.url).href },
+  lipstick: { label: 'Son', url: new URL('../assets/product-presets/lipstick.jpg', import.meta.url).href },
+  flower: { label: 'Hoa', url: new URL('../assets/product-presets/flower.jpg', import.meta.url).href },
+  other: { label: 'Khác', url: new URL('../assets/product-presets/other.jpg', import.meta.url).href },
 } as const;
 
 export type ProductImagePreset = keyof typeof PRODUCT_IMAGE_PRESETS;
@@ -16,7 +16,7 @@ export interface Product {
   name: string; // Tên sản phẩm
   unitPrice: number; // Đơn giá bán mặc định (VNĐ)
   costPrice?: number; // Giá vốn (tùy chọn, để tính lợi nhuận)
-  imageUrl?: string; // Đường dẫn tương đối trong data/images/ hoặc base64 Data URL
+  imageUrl?: string; // images/<file> trong data hoặc bộ nhớ ảnh của trình duyệt. Có thể chứa URL cũ.
   imagePreset?: ProductImagePreset;
   category?: string; // Nhóm hàng tự đặt (VD: Bánh Trung Thu, Hoa, Son...)
   unit?: string; // Đơn vị tính tùy chỉnh (VD: cái, hộp, bó, cành, thỏi...)
