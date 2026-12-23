@@ -83,6 +83,100 @@ export function getTodayString(): string {
 }
 
 /**
+ * Get current local datetime string in YYYY-MM-DDTHH:mm format
+ */
+export function getCurrentLocalDateTimeString(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  const hours = String(now.getHours()).padStart(2, '0');
+  const mins = String(now.getMinutes()).padStart(2, '0');
+  return `${year}-${month}-${day}T${hours}:${mins}`;
+}
+
+/**
+ * Extract YYYY-MM-DD part from soldAt or date string
+ */
+export function extractDatePart(dateOrDateTime?: string | null): string {
+  if (!dateOrDateTime) return '';
+  const trimmed = String(dateOrDateTime).trim();
+  const isoDateMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoDateMatch) return isoDateMatch[1];
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = String(parsed.getMonth() + 1).padStart(2, '0');
+    const d = String(parsed.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return '';
+}
+
+/**
+ * Split soldAt into editable date (YYYY-MM-DD) and optional time (HH:mm).
+ * Legacy orders without soldAt return time = '' so time is never fabricated.
+ */
+export function splitSoldDateTime(
+  soldAt?: string | null,
+  fallbackOrderDate?: string | null
+): { date: string; time: string; hasTime: boolean } {
+  if (soldAt && String(soldAt).trim()) {
+    const raw = String(soldAt).trim();
+    const localMatch = raw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/);
+    if (localMatch && !raw.endsWith('Z') && !/[+-]\d{2}:\d{2}$/.test(raw)) {
+      return { date: localMatch[1], time: localMatch[2], hasTime: true };
+    }
+    const d = new Date(raw);
+    if (!isNaN(d.getTime())) {
+      const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      const time = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+      return { date, time, hasTime: true };
+    }
+  }
+
+  const dateOnly = extractDatePart(fallbackOrderDate);
+  return { date: dateOnly, time: '', hasTime: false };
+}
+
+/**
+ * Format sold time transparently: shows HH:mm when recorded, or "Chưa ghi giờ" for legacy orders.
+ */
+export function formatSoldDateTime(
+  soldAt?: string | null,
+  orderDate?: string | null
+): { dateLabel: string; timeLabel: string; fullLabel: string; hasTime: boolean } {
+  const { date, time, hasTime } = splitSoldDateTime(soldAt, orderDate);
+  const dateLabel = date ? formatDate(date) : 'Chưa rõ ngày';
+  if (hasTime && time) {
+    return {
+      dateLabel,
+      timeLabel: time,
+      fullLabel: `${dateLabel} • ${time}`,
+      hasTime: true,
+    };
+  }
+  return {
+    dateLabel,
+    timeLabel: 'Chưa ghi giờ',
+    fullLabel: `${dateLabel} (chưa ghi giờ)`,
+    hasTime: false,
+  };
+}
+
+/**
+ * Format date group heading for Orders ledger (e.g. "Hôm nay — 23/12/2026")
+ */
+export function formatDateGroupHeading(dateStr: string): string {
+  const today = getTodayString();
+  const formatted = formatDate(dateStr);
+  if (dateStr === today) return `Hôm nay — ${formatted}`;
+  const diff = getDaysFromToday(dateStr);
+  if (diff === -1) return `Hôm qua — ${formatted}`;
+  return formatted || 'Chưa rõ ngày';
+}
+
+/**
  * Calculate difference in calendar days between today and target date.
  */
 export function getDaysFromToday(targetDateStr: string | undefined | null): number {

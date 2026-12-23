@@ -3,12 +3,21 @@ import {
   type OrderItem,
   type DiscountType,
   type CustomerSnapshot,
+  UNNAMED_CUSTOMER_LABEL,
   calculateOrderDiscountAndTotal,
+  getDisplayCustomerName,
+  isUnnamedCustomer,
+  normalizeDiscountType,
   normalizeOrder,
 } from '../models/Order.ts';
 import { storageService } from './storageService.ts';
 import { customerService } from './customerService.ts';
-import { getTodayString, removeVietnameseTones } from '../utils/formatters.ts';
+import {
+  extractDatePart,
+  getCurrentLocalDateTimeString,
+  getTodayString,
+  removeVietnameseTones,
+} from '../utils/formatters.ts';
 
 export interface CreateOrderInput {
   items: OrderItem[];
@@ -19,6 +28,7 @@ export interface CreateOrderInput {
   phone?: string;
   address?: string;
   orderDate?: string; // YYYY-MM-DD
+  soldAt?: string; // YYYY-MM-DDTHH:mm or ISO
   deliveryDate?: string; // YYYY-MM-DD
   note?: string;
   deposit?: number;
@@ -110,21 +120,24 @@ class OrderService {
     });
 
     const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+    const normDiscountType = normalizeDiscountType(input.discountType);
     const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
       subtotal,
-      input.discountType,
+      normDiscountType,
       input.discountValue
     );
 
     const now = new Date().toISOString();
-    const orderDate = input.orderDate || getTodayString();
-    const customerName = (input.customer?.name || input.customerName || '').trim() || 'Khách không xác định';
+    const soldAt = input.soldAt ? input.soldAt.trim() : getCurrentLocalDateTimeString();
+    const orderDate = input.orderDate || extractDatePart(soldAt) || getTodayString();
+    const rawCustomerName = (input.customer?.name || input.customerName || '').trim();
+    const customerName = isUnnamedCustomer(rawCustomerName) ? UNNAMED_CUSTOMER_LABEL : rawCustomerName;
     const phone = (input.customer?.phone || input.phone || '').trim();
     const address = (input.customer?.address || input.address || '').trim();
 
-    // If customer name is provided, auto-link or save to customer directory
+    // If a real customer name is provided, auto-link or save to customer directory
     let customerId: string | undefined = input.customer?.id;
-    if (!customerId && customerName && customerName !== 'Khách không xác định') {
+    if (!customerId && !isUnnamedCustomer(customerName)) {
       try {
         const c = await customerService.findOrCreateCustomer(customerName, phone, address);
         customerId = c.id;
@@ -136,6 +149,7 @@ class OrderService {
     const rawOrder: Record<string, unknown> = {
       id: this.generateNextId(),
       orderDate,
+      soldAt,
       deliveryDate: input.deliveryDate ? input.deliveryDate.trim() : undefined,
       createdAt: now,
       updatedAt: now,
@@ -155,7 +169,7 @@ class OrderService {
       discountNote: input.discountNote,
       items,
       subtotal,
-      discountType: input.discountType,
+      discountType: normDiscountType,
       discountValue: input.discountValue,
       discountAmount,
       finalTotal,
@@ -201,7 +215,7 @@ class OrderService {
     });
 
     const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
-    const discountType = input.discountType || existing.discountType;
+    const discountType = normalizeDiscountType(input.discountType ?? existing.discountType);
     const discountValue = input.discountValue !== undefined ? input.discountValue : existing.discountValue;
 
     const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
@@ -210,12 +224,32 @@ class OrderService {
       discountValue
     );
 
-    const customerName = input.customer?.name !== undefined ? (input.customer.name.trim() || 'Khách không xác định') : (input.customerName !== undefined ? (input.customerName.trim() || 'Khách không xác định') : existing.customerName);
-    const phone = input.customer?.phone !== undefined ? input.customer.phone.trim() : (input.phone !== undefined ? input.phone.trim() : existing.phone);
-    const address = input.customer?.address !== undefined ? input.customer.address.trim() : (input.address !== undefined ? input.address.trim() : existing.address);
+    const hasCustomerUpdate =
+      input.customer !== undefined || input.customerName !== undefined;
+    const rawCustomerName =
+      input.customer?.name !== undefined
+        ? input.customer.name.trim()
+        : input.customerName !== undefined
+          ? input.customerName.trim()
+          : existing.customerName;
+    const customerName = getDisplayCustomerName(rawCustomerName);
+    const phone =
+      input.customer?.phone !== undefined
+        ? input.customer.phone.trim()
+        : input.phone !== undefined
+          ? input.phone.trim()
+          : existing.phone || '';
+    const address =
+      input.customer?.address !== undefined
+        ? input.customer.address.trim()
+        : input.address !== undefined
+          ? input.address.trim()
+          : existing.address || '';
 
-    let customerId = input.customer?.id || existing.customerId;
-    if (!customerId && customerName && customerName !== 'Khách không xác định') {
+    let customerId = hasCustomerUpdate
+      ? input.customer?.id
+      : existing.customerId;
+    if (!customerId && !isUnnamedCustomer(customerName)) {
       try {
         const c = await customerService.findOrCreateCustomer(customerName, phone, address);
         customerId = c.id;
@@ -224,10 +258,41 @@ class OrderService {
       }
     }
 
+    // Sale timestamp (soldAt) is editable independently from immutable createdAt
+    let nextSoldAt: string | undefined = existing.soldAt;
+    if ('soldAt' in input) {
+      nextSoldAt = input.soldAt && input.soldAt.trim() ? input.soldAt.trim() : undefined;
+    }
+    const nextOrderDate =
+      (nextSoldAt ? extractDatePart(nextSoldAt) : '') ||
+      input.orderDate ||
+      existing.orderDate;
+
+    const nextDeposit =
+      'deposit' in input
+        ? input.deposit !== undefined && !isNaN(Number(input.deposit))
+          ? Math.max(0, Number(input.deposit))
+          : undefined
+        : existing.deposit;
+
+    const nextStatus =
+      'status' in input
+        ? input.status && String(input.status).trim()
+          ? String(input.status).trim()
+          : undefined
+        : existing.status;
+
     const rawOrder: Record<string, unknown> = {
       ...existing,
-      orderDate: input.orderDate || existing.orderDate,
-      deliveryDate: input.deliveryDate !== undefined ? (input.deliveryDate.trim() || undefined) : existing.deliveryDate,
+      createdAt: existing.createdAt, // Always preserve original record creation timestamp
+      orderDate: nextOrderDate,
+      soldAt: nextSoldAt,
+      deliveryDate:
+        'deliveryDate' in input
+          ? input.deliveryDate && input.deliveryDate.trim()
+            ? input.deliveryDate.trim()
+            : undefined
+          : existing.deliveryDate,
       customer: {
         id: customerId,
         name: customerName,
@@ -238,10 +303,20 @@ class OrderService {
       customerName,
       phone: phone || undefined,
       address: address || undefined,
-      note: input.note !== undefined ? (input.note.trim() || undefined) : existing.note,
-      deposit: input.deposit !== undefined ? Number(input.deposit) : existing.deposit,
-      status: input.status !== undefined ? input.status : existing.status,
-      discountNote: input.discountNote !== undefined ? input.discountNote : existing.discountNote,
+      note:
+        'note' in input
+          ? input.note && input.note.trim()
+            ? input.note.trim()
+            : undefined
+          : existing.note,
+      deposit: nextDeposit,
+      status: nextStatus,
+      discountNote:
+        'discountNote' in input
+          ? input.discountNote && input.discountNote.trim()
+            ? input.discountNote.trim()
+            : undefined
+          : existing.discountNote,
       items,
       subtotal,
       discountType,
@@ -283,7 +358,11 @@ class OrderService {
         const idMatches = o.id.toLowerCase().includes(qClean);
         const nameMatches = removeVietnameseTones(o.customerName).includes(qClean);
         const phoneMatches = digitsOnly.length >= 3 && o.phone && o.phone.replace(/\D/g, '').includes(digitsOnly);
-        const productMatches = o.items.some((it) => removeVietnameseTones(it.productName).includes(qClean));
+        const productMatches = o.items.some(
+          (it) =>
+            removeVietnameseTones(it.productName).includes(qClean) ||
+            (it.productCategory && removeVietnameseTones(it.productCategory).includes(qClean))
+        );
         const noteMatches = o.note && removeVietnameseTones(o.note).includes(qClean);
 
         return idMatches || nameMatches || phoneMatches || productMatches || noteMatches;
@@ -305,12 +384,21 @@ class OrderService {
     }
 
     const sortBy = options.sortBy || 'newest';
+    const sortKey = (o: Order) => o.soldAt || `${o.orderDate}T00:00`;
     result.sort((a, b) => {
       if (sortBy === 'newest') {
-        return b.orderDate.localeCompare(a.orderDate) || b.createdAt.localeCompare(a.createdAt);
+        return (
+          b.orderDate.localeCompare(a.orderDate) ||
+          sortKey(b).localeCompare(sortKey(a)) ||
+          b.createdAt.localeCompare(a.createdAt)
+        );
       }
       if (sortBy === 'oldest') {
-        return a.orderDate.localeCompare(b.orderDate) || a.createdAt.localeCompare(b.createdAt);
+        return (
+          a.orderDate.localeCompare(b.orderDate) ||
+          sortKey(a).localeCompare(sortKey(b)) ||
+          a.createdAt.localeCompare(b.createdAt)
+        );
       }
       if (sortBy === 'total-desc') {
         return b.finalTotal - a.finalTotal;

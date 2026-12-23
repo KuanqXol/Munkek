@@ -1,8 +1,17 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { calculateOrderTotals } from '../src/services/orderService.ts';
-import { normalizeOrder, type OrderItem } from '../src/models/Order.ts';
-import { escapeHtml, formatCurrency, formatDate, getDaysFromToday } from '../src/utils/formatters.ts';
+import {
+  normalizeOrder,
+  getOrderPaymentSummary,
+  UNNAMED_CUSTOMER_LABEL,
+  type OrderItem,
+} from '../src/models/Order.ts';
+import {
+  escapeHtml,
+  formatSoldDateTime,
+  splitSoldDateTime,
+} from '../src/utils/formatters.ts';
 import { validateOrderForm } from '../src/utils/validators.ts';
 import { backupService } from '../src/services/backupService.ts';
 
@@ -150,19 +159,16 @@ describe('Security & HTML Escaping (escapeHtml)', () => {
 });
 
 describe('Form Validation (validateOrderForm)', () => {
-  test('rejects empty customer name', () => {
+  test('allows empty customer name and optional delivery date (shopkeeper can fill later)', () => {
     const res = validateOrderForm({
       customerName: '   ',
-      items: [{ productName: 'Bánh', quantity: 1, originalPrice: 50000 }],
+      items: [{ productName: 'Hoa hồng bó', quantity: 1, unitPrice: 250000, lineTotal: 250000 }],
       discountType: 'none',
       discountValue: 0,
-      deposit: 0,
       orderDate: '2026-10-01',
-      deliveryDate: '2026-10-02',
-      status: 'pending',
     });
-    assert.equal(res.isValid, false);
-    assert.ok(res.errors.customerName);
+    assert.equal(res.isValid, true);
+    assert.equal(Object.keys(res.errors).length, 0);
   });
 
   test('rejects empty items list', () => {
@@ -180,10 +186,10 @@ describe('Form Validation (validateOrderForm)', () => {
     assert.ok(res.errors.items);
   });
 
-  test('rejects delivery date prior to order date', () => {
+  test('rejects delivery date prior to order date when delivery date is provided', () => {
     const res = validateOrderForm({
       customerName: 'Chị Mai',
-      items: [{ productName: 'Bánh', quantity: 1, originalPrice: 50000 }],
+      items: [{ productName: 'Bánh', quantity: 1, unitPrice: 50000, lineTotal: 50000, originalPrice: 50000 }],
       discountType: 'none',
       discountValue: 0,
       deposit: 0,
@@ -195,13 +201,13 @@ describe('Form Validation (validateOrderForm)', () => {
     assert.ok(res.errors.deliveryDate);
   });
 
-  test('passes on valid complete order', () => {
+  test('passes on valid complete order with canonical fixed/final discount modes', () => {
     const res = validateOrderForm({
       customerName: 'Chị Mai',
       phone: '0901234567',
-      items: [{ productName: 'Bánh Đậu Xanh', quantity: 2, originalPrice: 75000 }],
-      discountType: 'none',
-      discountValue: 0,
+      items: [{ productName: 'Bánh Đậu Xanh', quantity: 2, unitPrice: 75000, lineTotal: 150000, originalPrice: 75000 }],
+      discountType: 'fixed',
+      discountValue: 10000,
       deposit: 50000,
       orderDate: '2026-10-01',
       deliveryDate: '2026-10-02',
@@ -209,6 +215,144 @@ describe('Form Validation (validateOrderForm)', () => {
     });
     assert.equal(res.isValid, true);
     assert.equal(Object.keys(res.errors).length, 0);
+  });
+});
+
+describe('Ledger Editing, Sale Timestamp Independence & Payment Consistency', () => {
+  test('legacy order without soldAt shows date with "Chưa ghi giờ" label and does not fabricate time', () => {
+    const legacy = normalizeOrder({
+      id: 'ORD-0001',
+      orderDate: '2026-10-30',
+      createdAt: '2026-10-30T09:00:00.000Z',
+      customerName: '',
+      items: [{ productName: 'Thập cẩm', quantity: 2, originalPrice: 100000 }],
+      total: 200000,
+      deposit: 150000,
+      status: 'pending',
+    });
+
+    assert.equal(legacy.soldAt, undefined);
+    assert.equal(legacy.customerName, UNNAMED_CUSTOMER_LABEL);
+
+    const split = splitSoldDateTime(legacy.soldAt, legacy.orderDate);
+    assert.equal(split.date, '2026-10-30');
+    assert.equal(split.time, '');
+    assert.equal(split.hasTime, false);
+
+    const formatted = formatSoldDateTime(legacy.soldAt, legacy.orderDate);
+    assert.equal(formatted.dateLabel, '30/10/2026');
+    assert.equal(formatted.timeLabel, 'Chưa ghi giờ');
+    assert.equal(formatted.hasTime, false);
+
+    // Payment summary matches legacy pending + deposit
+    const pay = getOrderPaymentSummary(legacy);
+    assert.equal(pay.collected, 150000);
+    assert.equal(pay.remaining, 50000);
+  });
+
+  test('direct POS order without legacy status counts as collected in full consistently across detail/CSV/analytics', () => {
+    const posOrder = normalizeOrder({
+      id: 'ORD-0099',
+      orderDate: '2026-12-23',
+      soldAt: '2026-12-23T14:35',
+      createdAt: '2026-12-23T07:35:00.000Z',
+      items: [{ productName: 'Son lì Đỏ Mận', unit: 'thỏi', quantity: 1, unitPrice: 320000, lineTotal: 320000 }],
+      discountType: 'final',
+      discountValue: 300000,
+      total: 300000,
+    });
+
+    const pay = getOrderPaymentSummary(posOrder);
+    assert.equal(pay.total, 300000);
+    assert.equal(pay.collected, 300000);
+    assert.equal(pay.remaining, 0);
+    assert.equal(posOrder.remaining, 0);
+
+    const csv = backupService.generateOrdersCsvContent([posOrder]);
+    assert.ok(csv.includes('23/12/2026 • 14:35'));
+    assert.ok(csv.includes(UNNAMED_CUSTOMER_LABEL));
+    assert.ok(csv.includes(',300000,300000,0,'));
+  });
+
+  test('editing an order updates soldAt, customer, item price/qty, discount while preserving createdAt', async () => {
+    if (typeof (globalThis as any).localStorage === 'undefined') {
+      const store = new Map<string, string>();
+      (globalThis as any).localStorage = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => store.set(k, String(v)),
+        removeItem: (k: string) => store.delete(k),
+        clear: () => store.clear(),
+      };
+    }
+
+    const { orderService } = await import('../src/services/orderService.ts');
+    await orderService.init();
+
+    // 1. Create unnamed order from POS flow
+    const created = await orderService.addOrder({
+      items: [
+        {
+          productId: 'HOA-01',
+          productName: 'Bó hoa hồng phấn',
+          productCategory: 'Hoa',
+          unit: 'bó',
+          unitPrice: 280000,
+          originalPrice: 280000,
+          quantity: 1,
+          lineTotal: 280000,
+        },
+      ],
+      discountType: 'none',
+      discountValue: 0,
+    });
+
+    assert.equal(created.customerName, UNNAMED_CUSTOMER_LABEL);
+    assert.ok(created.soldAt, 'New order should record default current soldAt');
+    const originalCreatedAt = created.createdAt;
+
+    // 2. Edit order: fill customer later, change soldAt, quantity, custom price, and percent discount
+    const updated = await orderService.updateOrder(created.id, {
+      customer: { name: 'Chị Hằng', phone: '0911223344', address: 'Quận 3' },
+      soldAt: '2026-12-20T09:15',
+      orderDate: '2026-12-20',
+      items: [
+        {
+          productId: 'HOA-01',
+          productName: 'Bó hoa hồng phấn',
+          productCategory: 'Hoa',
+          unit: 'bó',
+          unitPrice: 250000,
+          originalPrice: 280000,
+          customPrice: 250000,
+          quantity: 2,
+          lineTotal: 500000,
+        },
+      ],
+      discountType: 'percent',
+      discountValue: 10,
+      discountNote: 'Khách quen',
+      note: 'Bổ sung thiệp',
+    });
+
+    assert.equal(updated.createdAt, originalCreatedAt, 'createdAt must stay immutable');
+    assert.equal(updated.soldAt, '2026-12-20T09:15');
+    assert.equal(updated.orderDate, '2026-12-20');
+    assert.equal(updated.customerName, 'Chị Hằng');
+    assert.equal(updated.subtotal, 500000);
+    assert.equal(updated.discountAmount, 50000);
+    assert.equal(updated.finalTotal, 450000);
+    assert.equal(updated.note, 'Bổ sung thiệp');
+
+    // 3. Unaccented search finds updated order by customer & product
+    const hits = orderService.filterOrders({ searchQuery: 'chi hang' });
+    assert.ok(hits.some((o) => o.id === created.id));
+
+    // 4. Backup JSON validation & restore keeps soldAt and items intact
+    const snapshotJson = JSON.stringify({ schemaVersion: 2, orders: [updated] });
+    const validation = backupService.validateBackupContent(snapshotJson);
+    assert.equal(validation.isValid, true);
+    assert.equal(validation.orders[0].soldAt, '2026-12-20T09:15');
+    assert.equal(validation.orders[0].finalTotal, 450000);
   });
 });
 

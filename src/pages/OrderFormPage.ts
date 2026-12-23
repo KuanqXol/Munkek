@@ -1,12 +1,31 @@
-import { orderService } from '../services/orderService';
-import { productService } from '../services/productService';
-import { Order, OrderItem, OrderStatus, DiscountType } from '../models/Order';
-import { Product } from '../models/Product';
-import { getTodayString, formatCurrency, escapeHtml } from '../utils/formatters';
-import { validateOrderForm, OrderFormData } from '../utils/validators';
-import { showConfirmModal } from '../components/ConfirmModal';
-import { toast } from '../components/Toast';
-import { icons } from '../utils/icons';
+import { orderService } from '../services/orderService.ts';
+import { productService } from '../services/productService.ts';
+import { customerService } from '../services/customerService.ts';
+import {
+  type Order,
+  type OrderItem,
+  type DiscountType,
+  calculateOrderDiscountAndTotal,
+  isUnnamedCustomer,
+  normalizeDiscountType,
+} from '../models/Order.ts';
+import {
+  type Product,
+  getProductCategoryLabel,
+  getProductUnitLabel,
+} from '../models/Product.ts';
+import type { Customer } from '../models/Customer.ts';
+import {
+  getTodayString,
+  formatCurrency,
+  formatDateTime,
+  splitSoldDateTime,
+  escapeHtml,
+} from '../utils/formatters.ts';
+import { validateOrderForm, type OrderFormData } from '../utils/validators.ts';
+import { showConfirmModal } from '../components/ConfirmModal.ts';
+import { toast } from '../components/Toast.ts';
+import { icons } from '../utils/icons.ts';
 
 export class OrderFormPage {
   private container: HTMLElement;
@@ -17,12 +36,14 @@ export class OrderFormPage {
   private availableProducts: Product[] = [];
   private distinctProductNames: string[] = [];
   private cartItems: OrderItem[] = [];
-  private discountType: DiscountType = 'none';
+  private discountType: 'none' | 'percent' | 'fixed' | 'final' = 'none';
   private discountValue = 0;
   private discountNote = '';
-  private deposit = 0;
+  private depositInputValue = '';
+  private selectedCustomerId?: string;
   private isDirty = false;
   private isSubmitting = false;
+  private boundOutsideClick?: (e: MouseEvent) => void;
 
   constructor(
     container: HTMLElement,
@@ -38,7 +59,6 @@ export class OrderFormPage {
     this.availableProducts = await productService.getAllProducts();
     const allOrders = await orderService.getAllOrders();
 
-    // Collect distinct product names from catalog and existing orders for autocomplete
     const nameSet = new Set<string>();
     this.availableProducts.forEach((p) => nameSet.add(p.name));
     allOrders.forEach((o) => {
@@ -54,25 +74,34 @@ export class OrderFormPage {
         this.onNavigate('orders');
         return;
       }
-      this.cartItems = JSON.parse(JSON.stringify(this.existingOrder.items || []));
-      this.discountType = this.existingOrder.discountType || 'none';
+      this.cartItems = (this.existingOrder.items || []).map((it) => {
+        const price = it.unitPrice ?? it.customPrice ?? it.originalPrice ?? 0;
+        return {
+          ...it,
+          unitPrice: price,
+          originalPrice: it.originalPrice ?? price,
+          lineTotal: (it.quantity || 1) * price,
+        };
+      });
+      this.discountType = normalizeDiscountType(this.existingOrder.discountType);
       this.discountValue = this.existingOrder.discountValue || 0;
       this.discountNote = (this.existingOrder.discountNote as string) || '';
-      this.deposit = this.existingOrder.deposit || 0;
-    } else {
-      // Default: 1 empty/initial row
-      if (this.cartItems.length === 0) {
-        const first = this.availableProducts[0];
-        const price = first ? first.unitPrice : 0;
-        this.cartItems.push({
-          productId: first ? first.id : undefined,
-          productName: first ? first.name : '',
-          quantity: 1,
-          unitPrice: price,
-          lineTotal: price,
-          originalPrice: price,
-        });
-      }
+      this.depositInputValue =
+        this.existingOrder.deposit !== undefined ? String(this.existingOrder.deposit) : '';
+      this.selectedCustomerId = this.existingOrder.customerId;
+    } else if (this.cartItems.length === 0) {
+      const first = this.availableProducts[0];
+      const price = first ? first.unitPrice : 0;
+      this.cartItems.push({
+        productId: first ? first.id : undefined,
+        productName: first ? first.name : '',
+        productCategory: first ? getProductCategoryLabel(first) : undefined,
+        unit: first ? getProductUnitLabel(first) || undefined : undefined,
+        quantity: 1,
+        unitPrice: price,
+        lineTotal: price,
+        originalPrice: price,
+      });
     }
 
     this.renderForm();
@@ -82,64 +111,106 @@ export class OrderFormPage {
     const isEdit = !!this.existingOrder;
     const today = getTodayString();
 
-    const customerName = this.existingOrder?.customer?.name || this.existingOrder?.customerName || '';
+    const rawName = this.existingOrder?.customer?.name || this.existingOrder?.customerName || '';
+    const customerName = isUnnamedCustomer(rawName) ? '' : rawName;
     const phone = this.existingOrder?.customer?.phone || this.existingOrder?.phone || '';
-    const address = this.existingOrder?.customer?.address || '';
-    const orderDate = this.existingOrder?.orderDate || today;
-    const deliveryDate = this.existingOrder?.deliveryDate || today;
-    const status = this.existingOrder?.status || 'pending';
+    const address = this.existingOrder?.customer?.address || this.existingOrder?.address || '';
+
+    const soldSplit = this.existingOrder
+      ? splitSoldDateTime(this.existingOrder.soldAt, this.existingOrder.orderDate)
+      : { date: today, time: this.getCurrentHHmm(), hasTime: true };
+
+    const deliveryDate = this.existingOrder?.deliveryDate || '';
+    const status = this.existingOrder?.status || '';
     const note = this.existingOrder?.note || '';
 
+    const hasLegacyExtra = Boolean(deliveryDate || status || this.depositInputValue !== '');
+
     this.container.innerHTML = `
-      <div style="max-width: 820px; margin: 0 auto; padding-bottom: 40px;">
+      <div class="order-form-container">
         <!-- Top bar: Back & Heading -->
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px;">
+        <div class="order-form-header">
           <div style="display: flex; align-items: center; gap: 12px;">
             <button class="btn btn-secondary btn-sm" id="form-btn-back" type="button">
-              ← Quay lại
+              ← Quay lại Sổ đơn
             </button>
             <div>
-              <h2 style="font-size: 20px; font-weight: 800; color: var(--text-primary); letter-spacing: -0.5px;">
-                ${isEdit ? `Chỉnh sửa Đơn hàng: ${escapeHtml(this.existingOrder?.id)}` : 'Ghi nhận Đơn hàng Mới'}
+              <h2 class="page-heading" style="font-size: 20px;">
+                ${isEdit ? `Chỉnh sửa đơn ${escapeHtml(this.existingOrder?.id)}` : 'Ghi nhận đơn hàng mới'}
               </h2>
-              <p style="font-size: 13px; color: var(--text-muted);">
-                ${isEdit ? 'Cập nhật bánh đã đặt, giảm giá hoặc tiến độ' : 'Nhập nhanh thông tin người mua, loại bánh và lịch hẹn giao'}
+              <p class="page-subheading">
+                ${
+                  isEdit && this.existingOrder?.createdAt
+                    ? `Tạo bản ghi lúc: ${escapeHtml(formatDateTime(this.existingOrder.createdAt))} (giữ nguyên khi sửa thời điểm bán)`
+                    : 'Bổ sung hoặc chỉnh sửa thông tin giao dịch linh hoạt'
+                }
               </p>
             </div>
           </div>
         </div>
 
-        <!-- Datalist for Product Autocomplete -->
         <datalist id="product-name-suggestions">
           ${this.distinctProductNames.map((name) => `<option value="${escapeHtml(name)}"></option>`).join('')}
         </datalist>
 
         <form id="order-form" novalidate>
-          <!-- Section 1: Customer Information -->
-          <div class="card" style="margin-bottom: 18px;">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px;">
-              <div style="color: var(--primary); display: flex;">${icons.user}</div>
-              <h3 style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                Thông tin Khách hàng
-              </h3>
+          <!-- Section 1: Sale Time & Customer (Optional) -->
+          <div class="card order-form-card">
+            <div class="form-card-title">
+              <span class="form-card-icon">${icons.calendar}</span>
+              <h3>Thời điểm bán & Người mua</h3>
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px;">
+            <div class="form-grid-3" style="margin-bottom: 14px;">
               <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" for="customerName">
-                  Tên khách / Biệt danh thân mật <span style="color: #dc2626;">*</span>
-                </label>
+                <label class="form-label" for="orderDate">Ngày bán <span class="required">*</span></label>
                 <input
-                  type="text"
-                  id="customerName"
-                  name="customerName"
+                  type="date"
+                  id="orderDate"
+                  name="orderDate"
                   class="form-control"
-                  placeholder="Ví dụ: Chị Mai hàng xóm, Anh Tuấn..."
-                  value="${escapeHtml(customerName)}"
+                  value="${escapeHtml(soldSplit.date || today)}"
                 />
-                <div class="form-error" id="err-customerName"></div>
+                <div class="form-error" id="err-orderDate"></div>
               </div>
 
+              <div class="form-group" style="margin-bottom: 0;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                  <label class="form-label" for="soldTime" style="margin-bottom: 0;">Giờ bán (tùy chọn)</label>
+                  <button type="button" class="link-btn-sm" id="btn-fill-now-time">Lấy giờ hiện tại</button>
+                </div>
+                <input
+                  type="time"
+                  id="soldTime"
+                  name="soldTime"
+                  class="form-control"
+                  value="${escapeHtml(soldSplit.time)}"
+                />
+                ${
+                  isEdit && !soldSplit.hasTime
+                    ? `<div class="field-hint">Đơn cũ chưa ghi giờ — để trống nếu muốn giữ nguyên.</div>`
+                    : ''
+                }
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="customerName">Tên khách hàng (tùy chọn)</label>
+                <div class="autocomplete-wrap" style="position: relative;">
+                  <input
+                    type="text"
+                    id="customerName"
+                    name="customerName"
+                    class="form-control"
+                    placeholder="Để trống nếu chưa ghi tên khách..."
+                    value="${escapeHtml(customerName)}"
+                    autocomplete="off"
+                  />
+                  <div class="autocomplete-dropdown" id="edit-customer-dropdown" style="display: none;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="form-grid-2">
               <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label" for="phone">Số điện thoại (tùy chọn)</label>
                 <input
@@ -147,80 +218,73 @@ export class OrderFormPage {
                   id="phone"
                   name="phone"
                   class="form-control"
-                  placeholder="Ví dụ: 0912 345 678"
+                  placeholder="VD: 0912 345 678"
                   value="${escapeHtml(phone)}"
                 />
               </div>
 
-              <div class="form-group" style="grid-column: span 2; margin-bottom: 0;">
-                <label class="form-label" for="address">Địa chỉ giao / Hẹn nhận bánh (tùy chọn)</label>
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="address">Địa chỉ / Điểm nhận (tùy chọn)</label>
                 <input
                   type="text"
                   id="address"
                   name="address"
                   class="form-control"
-                  placeholder="Ví dụ: Khách qua tiệm lấy, Ship tới số 15..."
+                  placeholder="VD: Lấy tại shop, giao tới..."
                   value="${escapeHtml(address)}"
                 />
               </div>
             </div>
           </div>
 
-          <!-- Section 2: Mooncake / Product Items in Order -->
-          <div class="card" style="margin-bottom: 18px;">
+          <!-- Section 2: Products in Order -->
+          <div class="card order-form-card">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-              <div style="display: flex; align-items: center; gap: 8px;">
-                <div style="color: var(--primary); display: flex;">${icons.orders}</div>
-                <h3 style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                  Danh sách Bánh Trung Thu đã đặt
-                </h3>
+              <div class="form-card-title" style="margin-bottom: 0;">
+                <span class="form-card-icon">${icons.orders}</span>
+                <h3>Danh sách sản phẩm</h3>
               </div>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-add-item-row">
-                ${icons.plus} <span>Thêm loại bánh</span>
+                ${icons.plus} <span>Thêm sản phẩm</span>
               </button>
             </div>
 
-            <div id="cart-items-container">
-              <!-- Dynamically populated item rows -->
-            </div>
+            <div id="cart-items-container"></div>
             <div class="form-error" id="err-items" style="margin-top: 8px;"></div>
           </div>
 
-          <!-- Section 3: Financials & Flexible Discounts -->
-          <div class="card" style="margin-bottom: 18px;">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px;">
-              <div style="color: var(--primary); display: flex;">${icons.cash}</div>
-              <h3 style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                Thanh toán & Giảm giá (bán cho người quen)
-              </h3>
+          <!-- Section 3: Discount & Summary -->
+          <div class="card order-form-card">
+            <div class="form-card-title">
+              <span class="form-card-icon">${icons.cash}</span>
+              <h3>Giảm giá & Tổng thanh toán</h3>
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
-              <!-- Left: Discount options -->
+            <div class="form-grid-2">
               <div>
-                <label class="form-label">Hình thức giảm giá / Ưu đãi</label>
-                <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;">
-                  <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+                <label class="form-label">Hình thức giảm giá</label>
+                <div class="discount-radio-list">
+                  <label class="discount-radio-item">
                     <input type="radio" name="discountRadio" value="none" ${this.discountType === 'none' ? 'checked' : ''} />
-                    <span>Không giảm giá (Bán đúng giá niêm yết)</span>
+                    <span>Không giảm giá</span>
                   </label>
-                  <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
-                    <input type="radio" name="discountRadio" value="amount" ${this.discountType === 'amount' ? 'checked' : ''} />
-                    <span>Bớt số tiền cụ thể (VNĐ)</span>
-                  </label>
-                  <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
+                  <label class="discount-radio-item">
                     <input type="radio" name="discountRadio" value="percent" ${this.discountType === 'percent' ? 'checked' : ''} />
                     <span>Giảm theo phần trăm (%)</span>
                   </label>
-                  <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer;">
-                    <input type="radio" name="discountRadio" value="override" ${this.discountType === 'override' ? 'checked' : ''} />
-                    <span>Giá chốt thỏa thuận (Tự nhập tổng tiền)</span>
+                  <label class="discount-radio-item">
+                    <input type="radio" name="discountRadio" value="fixed" ${this.discountType === 'fixed' ? 'checked' : ''} />
+                    <span>Giảm một số tiền (VNĐ)</span>
+                  </label>
+                  <label class="discount-radio-item">
+                    <input type="radio" name="discountRadio" value="final" ${this.discountType === 'final' ? 'checked' : ''} />
+                    <span>Nhập giá chốt thỏa thuận (VNĐ)</span>
                   </label>
                 </div>
 
-                <div id="discount-inputs-wrap" style="display: ${this.discountType === 'none' ? 'none' : 'block'};">
+                <div id="discount-inputs-wrap" style="display: ${this.discountType === 'none' ? 'none' : 'block'}; margin-top: 12px;">
                   <div class="form-group" style="margin-bottom: 10px;">
-                    <label class="form-label" id="discount-value-label">Số tiền giảm (VNĐ)</label>
+                    <label class="form-label" id="discount-value-label">${this.getDiscountValueLabel()}</label>
                     <input
                       type="number"
                       id="discountValue"
@@ -236,117 +300,97 @@ export class OrderFormPage {
                       type="text"
                       id="discountNote"
                       class="form-control"
-                      placeholder="Ví dụ: Người quen, Bớt tiền lẻ..."
+                      placeholder="VD: Khách quen, bớt tiền lẻ..."
                       value="${escapeHtml(this.discountNote)}"
                     />
                   </div>
                 </div>
               </div>
 
-              <!-- Right: Deposit & Calculation Summary -->
-              <div style="background: #faf8f5; border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 16px; display: flex; flex-direction: column; justify-content: space-between;">
-                <div>
-                  <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px;">
-                    <span style="color: var(--text-muted);">Tạm tính:</span>
-                    <strong id="summary-subtotal" style="color: var(--text-primary);">0 ₫</strong>
-                  </div>
-                  <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; color: #15803d;" id="summary-discount-row">
-                    <span>Tiền giảm:</span>
-                    <strong id="summary-discount">-0 ₫</strong>
-                  </div>
-                  <div style="display: flex; justify-content: space-between; font-size: 16px; font-weight: 800; border-top: 1px dashed var(--border-color); padding-top: 8px; margin-bottom: 14px;">
-                    <span>Tổng thanh toán:</span>
-                    <span id="summary-total" style="color: var(--primary);">0 ₫</span>
-                  </div>
-
-                  <!-- Deposit input -->
-                  <div class="form-group" style="margin-bottom: 8px;">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
-                      <label class="form-label" for="deposit" style="margin-bottom: 0;">Tiền khách đã đặt cọc:</label>
-                      <div style="display: flex; gap: 4px;">
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-dep-0" style="padding: 2px 6px; font-size: 11px;">0đ</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-dep-50" style="padding: 2px 6px; font-size: 11px;">Cọc 50%</button>
-                        <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-dep-full" style="padding: 2px 6px; font-size: 11px;">Trả đủ</button>
-                      </div>
-                    </div>
-                    <input
-                      type="number"
-                      id="deposit"
-                      name="deposit"
-                      class="form-control"
-                      min="0"
-                      step="1000"
-                      value="${this.deposit || 0}"
-                    />
-                    <div class="form-error" id="err-deposit"></div>
-                  </div>
-
-                  <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; background: white; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
-                    <span style="color: var(--text-secondary);">Còn lại thu khi giao:</span>
-                    <span id="summary-remaining" style="color: #c2410c;">0 ₫</span>
-                  </div>
+              <div class="order-summary-box">
+                <div class="detail-finance-row">
+                  <span style="color: var(--text-muted);">Tạm tính:</span>
+                  <strong id="summary-subtotal" class="tabular-num">0 ₫</strong>
+                </div>
+                <div class="detail-finance-row" style="color: var(--success);" id="summary-discount-row">
+                  <span>Tiền giảm:</span>
+                  <strong id="summary-discount" class="tabular-num">-0 ₫</strong>
+                </div>
+                <div class="detail-finance-total">
+                  <span>Tổng thanh toán:</span>
+                  <span id="summary-total" class="tabular-num" style="color: var(--primary);">0 ₫</span>
+                </div>
+                <div class="form-group" style="margin-top: 14px; margin-bottom: 0;">
+                  <label class="form-label" for="note">Ghi chú đơn hàng (tùy chọn)</label>
+                  <textarea
+                    id="note"
+                    name="note"
+                    class="form-control"
+                    rows="3"
+                    placeholder="VD: Gói giấy lụa kem, thiệp chúc mừng, khách lấy buổi chiều..."
+                  >${escapeHtml(note)}</textarea>
                 </div>
               </div>
             </div>
           </div>
 
-          <!-- Section 4: Dates & Order Progress -->
-          <div class="card" style="margin-bottom: 24px;">
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px;">
-              <div style="color: var(--primary); display: flex;">${icons.calendar}</div>
-              <h3 style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                Lịch hẹn & Tiến độ làm bánh
-              </h3>
-            </div>
+          <!-- Section 4: Optional Legacy/Delivery Tracking -->
+          <div class="card order-form-card">
+            <details class="extra-fields-details" ${hasLegacyExtra ? 'open' : ''}>
+              <summary>Thông tin bổ sung (tiền cọc, ngày hẹn giao, tình trạng giao nhận)</summary>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; margin-bottom: 14px;">
-              <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" for="orderDate">Ngày nhận đơn</label>
-                <input
-                  type="date"
-                  id="orderDate"
-                  name="orderDate"
-                  class="form-control"
-                  value="${orderDate}"
-                />
-                <div class="form-error" id="err-orderDate"></div>
+              <div class="form-grid-3" style="margin-top: 14px;">
+                <div class="form-group" style="margin-bottom: 0;">
+                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+                    <label class="form-label" for="deposit" style="margin-bottom: 0;">Tiền đã thu / cọc</label>
+                    <div style="display: flex; gap: 4px;">
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-dep-0" style="padding: 2px 6px; font-size: 11px;">0đ</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-dep-50" style="padding: 2px 6px; font-size: 11px;">50%</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-quick-dep-full" style="padding: 2px 6px; font-size: 11px;">Đủ</button>
+                    </div>
+                  </div>
+                  <input
+                    type="number"
+                    id="deposit"
+                    name="deposit"
+                    class="form-control"
+                    min="0"
+                    step="1000"
+                    placeholder="Để trống nếu đã thu đủ"
+                    value="${escapeHtml(this.depositInputValue)}"
+                  />
+                  <div class="form-error" id="err-deposit"></div>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 0;">
+                  <label class="form-label" for="deliveryDate">Ngày hẹn giao (tùy chọn)</label>
+                  <input
+                    type="date"
+                    id="deliveryDate"
+                    name="deliveryDate"
+                    class="form-control"
+                    value="${escapeHtml(deliveryDate)}"
+                  />
+                  <div class="form-error" id="err-deliveryDate"></div>
+                </div>
+
+                <div class="form-group" style="margin-bottom: 0;">
+                  <label class="form-label" for="status">Tình trạng (tùy chọn)</label>
+                  <select id="status" name="status" class="filter-select">
+                    <option value="" ${status === '' ? 'selected' : ''}>Mặc định (Đã ghi bán)</option>
+                    <option value="pending" ${status === 'pending' ? 'selected' : ''}>Chờ giao / Đặt trước</option>
+                    <option value="preparing" ${status === 'preparing' ? 'selected' : ''}>Đang chuẩn bị</option>
+                    <option value="completed" ${status === 'completed' ? 'selected' : ''}>Hoàn tất</option>
+                    <option value="cancelled" ${status === 'cancelled' ? 'selected' : ''}>Đã hủy</option>
+                  </select>
+                </div>
               </div>
 
-              <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" for="deliveryDate">
-                  Ngày hẹn giao bánh <span style="color: #dc2626;">*</span>
-                </label>
-                <input
-                  type="date"
-                  id="deliveryDate"
-                  name="deliveryDate"
-                  class="form-control"
-                  value="${deliveryDate}"
-                />
-                <div class="form-error" id="err-deliveryDate"></div>
+              <div class="remaining-preview-bar" id="extra-remaining-bar" style="display: none;">
+                <span>Số tiền còn lại phải thu:</span>
+                <strong id="summary-remaining" class="tabular-num">0 ₫</strong>
               </div>
-
-              <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" for="status">Trạng thái đơn bánh</label>
-                <select id="status" name="status" class="filter-select">
-                  <option value="pending" ${status === 'pending' ? 'selected' : ''}>Chờ làm (Đặt trước)</option>
-                  <option value="preparing" ${status === 'preparing' ? 'selected' : ''}>Đang làm bánh</option>
-                  <option value="completed" ${status === 'completed' ? 'selected' : ''}>Đã hoàn thành / Đã giao</option>
-                  <option value="cancelled" ${status === 'cancelled' ? 'selected' : ''}>Đã hủy đơn</option>
-                </select>
-              </div>
-            </div>
-
-            <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" for="note">Ghi chú riêng về đơn bánh (tùy chọn)</label>
-              <textarea
-                id="note"
-                name="note"
-                class="form-control"
-                rows="2"
-                placeholder="Ví dụ: Ít ngọt, đóng hộp quà 4 bánh biếu tặng, lấy bánh buổi sáng..."
-              >${escapeHtml(note)}</textarea>
-            </div>
+            </details>
           </div>
 
           <!-- Bottom Action Buttons -->
@@ -355,7 +399,7 @@ export class OrderFormPage {
               Hủy bỏ
             </button>
             <button type="submit" class="btn btn-primary btn-lg" id="form-btn-submit">
-              ${icons.check} <span>${isEdit ? 'Lưu thay đổi' : 'Tạo đơn hàng'}</span>
+              ${icons.check} <span>${isEdit ? 'Lưu thay đổi' : 'Lưu đơn hàng'}</span>
             </button>
           </div>
         </form>
@@ -367,33 +411,54 @@ export class OrderFormPage {
     this.attachEvents();
   }
 
+  private getCurrentHHmm(): string {
+    const now = new Date();
+    return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  }
+
+  private getDiscountValueLabel(): string {
+    if (this.discountType === 'percent') return 'Tỷ lệ giảm (%)';
+    if (this.discountType === 'fixed') return 'Số tiền giảm trực tiếp (VNĐ)';
+    if (this.discountType === 'final') return 'Giá chốt thỏa thuận (VNĐ)';
+    return 'Giá trị giảm';
+  }
+
   private renderCartRows(): void {
     const container = this.container.querySelector('#cart-items-container');
     if (!container) return;
 
     container.innerHTML = this.cartItems
       .map((item, index) => {
-        const price = (item.customPrice !== undefined ? item.customPrice : item.originalPrice) ?? item.unitPrice ?? 0;
-        const lineTotal = item.quantity * price;
+        const price = item.unitPrice ?? item.customPrice ?? item.originalPrice ?? 0;
+        const lineTotal = (item.quantity || 1) * price;
 
         return `
-        <div class="cart-item-row" data-index="${index}" style="display: grid; grid-template-columns: 1fr 100px 140px 130px 36px; gap: 10px; align-items: center; margin-bottom: 10px; background: #faf8f5; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-color);">
-          <!-- Product Name Input with Datalist Autocomplete -->
-          <div>
-            <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 3px;">TÊN BÁNH / SẢN PHẨM</label>
+        <div class="edit-cart-row" data-index="${index}">
+          <div class="edit-cart-name">
+            <label class="mini-field-label">TÊN SẢN PHẨM</label>
             <input
               type="text"
               class="form-control item-name-input"
               data-index="${index}"
               list="product-name-suggestions"
-              placeholder="Chọn hoặc gõ tên bánh..."
+              placeholder="Chọn hoặc gõ tên sản phẩm..."
               value="${escapeHtml(item.productName)}"
             />
           </div>
 
-          <!-- Quantity -->
-          <div>
-            <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 3px;">SỐ LƯỢNG</label>
+          <div class="edit-cart-unit">
+            <label class="mini-field-label">ĐƠN VỊ</label>
+            <input
+              type="text"
+              class="form-control item-unit-input"
+              data-index="${index}"
+              placeholder="cái, bó, thỏi..."
+              value="${escapeHtml(item.unit || '')}"
+            />
+          </div>
+
+          <div class="edit-cart-qty">
+            <label class="mini-field-label">SỐ LƯỢNG</label>
             <input
               type="number"
               class="form-control item-qty-input"
@@ -404,9 +469,8 @@ export class OrderFormPage {
             />
           </div>
 
-          <!-- Unit Price (Editable for friend/relative discounts) -->
-          <div>
-            <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 3px;">ĐƠN GIÁ (VNĐ)</label>
+          <div class="edit-cart-price">
+            <label class="mini-field-label">ĐƠN GIÁ BÁN (VNĐ)</label>
             <input
               type="number"
               class="form-control item-price-input"
@@ -414,27 +478,25 @@ export class OrderFormPage {
               min="0"
               step="1000"
               placeholder="0"
-              value="${item.customPrice !== undefined ? item.customPrice : item.originalPrice}"
+              value="${price}"
             />
           </div>
 
-          <!-- Line Total -->
-          <div>
-            <label style="font-size: 11px; font-weight: 700; color: var(--text-muted); display: block; margin-bottom: 3px; text-align: right;">THÀNH TIỀN</label>
-            <div style="font-weight: 700; color: var(--primary); text-align: right; padding: 8px 0; font-size: 14px;">
+          <div class="edit-cart-total">
+            <label class="mini-field-label" style="text-align: right;">THÀNH TIỀN</label>
+            <div class="edit-line-total tabular-num" data-line-total-index="${index}">
               ${formatCurrency(lineTotal)}
             </div>
           </div>
 
-          <!-- Remove Item Button -->
-          <div style="display: flex; justify-content: center; padding-top: 18px;">
+          <div class="edit-cart-del">
             <button
               type="button"
               class="btn btn-secondary btn-sm btn-remove-item"
               data-index="${index}"
               title="Xóa dòng này"
-              style="padding: 6px; color: #dc2626; border-color: transparent;"
-              ${this.cartItems.length <= 1 ? 'disabled style="opacity: 0.3; cursor: not-allowed;"' : ''}
+              aria-label="Xóa dòng sản phẩm"
+              ${this.cartItems.length <= 1 ? 'disabled' : ''}
             >
               ${icons.close}
             </button>
@@ -451,7 +513,6 @@ export class OrderFormPage {
     const container = this.container.querySelector('#cart-items-container');
     if (!container) return;
 
-    // Product name input
     container.querySelectorAll('.item-name-input').forEach((input) => {
       input.addEventListener('change', (e) => {
         this.isDirty = true;
@@ -459,12 +520,17 @@ export class OrderFormPage {
         const name = (e.target as HTMLInputElement).value.trim();
         this.cartItems[idx].productName = name;
 
-        // Auto-match standard price from catalog if currently 0
         const matched = this.availableProducts.find((p) => p.name.toLowerCase() === name.toLowerCase());
         if (matched) {
           this.cartItems[idx].productId = matched.id;
-          if (!this.cartItems[idx].originalPrice || this.cartItems[idx].originalPrice === 0) {
+          this.cartItems[idx].productCategory = getProductCategoryLabel(matched);
+          if (!this.cartItems[idx].unit) {
+            this.cartItems[idx].unit = getProductUnitLabel(matched) || undefined;
+          }
+          if (!this.cartItems[idx].unitPrice || this.cartItems[idx].unitPrice === 0) {
+            this.cartItems[idx].unitPrice = matched.unitPrice;
             this.cartItems[idx].originalPrice = matched.unitPrice;
+            this.cartItems[idx].lineTotal = this.cartItems[idx].quantity * matched.unitPrice;
           }
         }
         this.renderCartRows();
@@ -472,30 +538,43 @@ export class OrderFormPage {
       });
     });
 
-    // Quantity input
+    container.querySelectorAll('.item-unit-input').forEach((input) => {
+      input.addEventListener('input', (e) => {
+        this.isDirty = true;
+        const idx = parseInt((e.target as HTMLElement).getAttribute('data-index') || '0', 10);
+        this.cartItems[idx].unit = (e.target as HTMLInputElement).value.trim() || undefined;
+      });
+    });
+
     container.querySelectorAll('.item-qty-input').forEach((input) => {
       input.addEventListener('input', (e) => {
         this.isDirty = true;
         const idx = parseInt((e.target as HTMLElement).getAttribute('data-index') || '0', 10);
         const qty = Math.max(1, parseInt((e.target as HTMLInputElement).value || '1', 10));
         this.cartItems[idx].quantity = qty;
+        const price = this.cartItems[idx].unitPrice ?? 0;
+        this.cartItems[idx].lineTotal = qty * price;
+        this.updateRowTotalDisplay(idx);
         this.updateCalculationSummary();
       });
     });
 
-    // Price input
     container.querySelectorAll('.item-price-input').forEach((input) => {
       input.addEventListener('input', (e) => {
         this.isDirty = true;
         const idx = parseInt((e.target as HTMLElement).getAttribute('data-index') || '0', 10);
         const price = Math.max(0, parseInt((e.target as HTMLInputElement).value || '0', 10));
-        this.cartItems[idx].originalPrice = price;
+        this.cartItems[idx].unitPrice = price;
         this.cartItems[idx].customPrice = price;
+        if (this.cartItems[idx].originalPrice === undefined) {
+          this.cartItems[idx].originalPrice = price;
+        }
+        this.cartItems[idx].lineTotal = (this.cartItems[idx].quantity || 1) * price;
+        this.updateRowTotalDisplay(idx);
         this.updateCalculationSummary();
       });
     });
 
-    // Remove row button
     container.querySelectorAll('.btn-remove-item').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         if (this.cartItems.length <= 1) return;
@@ -508,53 +587,100 @@ export class OrderFormPage {
     });
   }
 
-  private updateCalculationSummary(): void {
+  private updateRowTotalDisplay(idx: number): void {
+    const el = this.container.querySelector(`[data-line-total-index="${idx}"]`);
+    const item = this.cartItems[idx];
+    if (el && item) {
+      el.textContent = formatCurrency((item.quantity || 1) * (item.unitPrice ?? 0));
+    }
+  }
+
+  private getCurrentTotals(): { subtotal: number; discountAmount: number; finalTotal: number } {
     const subtotal = this.cartItems.reduce(
-      (sum, it) => sum + (it.quantity || 1) * (it.customPrice !== undefined ? it.customPrice : it.originalPrice || 0),
+      (sum, it) => sum + (it.quantity || 1) * (it.unitPrice ?? it.customPrice ?? it.originalPrice ?? 0),
       0
     );
+    const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
+      subtotal,
+      this.discountType,
+      this.discountValue
+    );
+    return { subtotal, discountAmount, finalTotal };
+  }
 
-    let discountAmount = 0;
-    let finalTotal = subtotal;
-
-    if (this.discountType === 'amount') {
-      discountAmount = Math.max(0, Math.min(subtotal, this.discountValue || 0));
-      finalTotal = Math.max(0, subtotal - discountAmount);
-    } else if (this.discountType === 'percent') {
-      const pct = Math.max(0, Math.min(100, this.discountValue || 0));
-      discountAmount = Math.round((subtotal * pct) / 100);
-      finalTotal = Math.max(0, subtotal - discountAmount);
-    } else if (this.discountType === 'override') {
-      finalTotal = Math.max(0, this.discountValue || 0);
-      discountAmount = Math.max(0, subtotal - finalTotal);
-    }
-
-    const cleanDeposit = Math.max(0, this.deposit || 0);
-    const remaining = Math.max(0, finalTotal - cleanDeposit);
+  private updateCalculationSummary(): void {
+    const { subtotal, discountAmount, finalTotal } = this.getCurrentTotals();
 
     const subtotalEl = this.container.querySelector('#summary-subtotal');
     const discountEl = this.container.querySelector('#summary-discount');
     const discountRow = this.container.querySelector('#summary-discount-row') as HTMLElement;
     const totalEl = this.container.querySelector('#summary-total');
+    const remainingBar = this.container.querySelector('#extra-remaining-bar') as HTMLElement | null;
     const remainingEl = this.container.querySelector('#summary-remaining');
 
     if (subtotalEl) subtotalEl.textContent = formatCurrency(subtotal);
     if (discountEl) discountEl.textContent = `-${formatCurrency(discountAmount)}`;
     if (discountRow) discountRow.style.display = discountAmount > 0 ? 'flex' : 'none';
     if (totalEl) totalEl.textContent = formatCurrency(finalTotal);
-    if (remainingEl) remainingEl.textContent = formatCurrency(remaining);
+
+    if (remainingBar && remainingEl) {
+      if (this.depositInputValue.trim() !== '') {
+        const dep = Math.max(0, Number(this.depositInputValue) || 0);
+        const rem = Math.max(0, finalTotal - dep);
+        remainingBar.style.display = 'flex';
+        remainingEl.textContent = formatCurrency(rem);
+      } else {
+        remainingBar.style.display = 'none';
+      }
+    }
   }
 
   private attachEvents(): void {
     const form = this.container.querySelector('#order-form') as HTMLFormElement;
     if (!form) return;
 
-    // Track dirty form
     form.addEventListener('input', () => {
       this.isDirty = true;
     });
 
-    // Add new product item row
+    this.container.querySelector('#btn-fill-now-time')?.addEventListener('click', () => {
+      const timeInput = form.querySelector('#soldTime') as HTMLInputElement;
+      if (timeInput) {
+        timeInput.value = this.getCurrentHHmm();
+        this.isDirty = true;
+      }
+    });
+
+    // Customer autocomplete
+    const nameInput = form.querySelector('#customerName') as HTMLInputElement;
+    const phoneInput = form.querySelector('#phone') as HTMLInputElement;
+    const addressInput = form.querySelector('#address') as HTMLInputElement;
+    const dropdown = form.querySelector('#edit-customer-dropdown') as HTMLElement;
+
+    const showSuggestions = (query: string) => {
+      const list = customerService.searchCustomers(query, 5);
+      this.renderCustomerAutocomplete(list, dropdown, nameInput, phoneInput, addressInput);
+    };
+
+    nameInput?.addEventListener('input', () => {
+      this.selectedCustomerId = undefined;
+      showSuggestions(nameInput.value);
+    });
+
+    nameInput?.addEventListener('focus', () => {
+      if (nameInput.value.trim()) showSuggestions(nameInput.value);
+    });
+
+    if (this.boundOutsideClick) {
+      document.removeEventListener('click', this.boundOutsideClick);
+    }
+    this.boundOutsideClick = (e: MouseEvent) => {
+      if (dropdown && !dropdown.contains(e.target as Node) && e.target !== nameInput) {
+        dropdown.style.display = 'none';
+      }
+    };
+    document.addEventListener('click', this.boundOutsideClick);
+
     this.container.querySelector('#btn-add-item-row')?.addEventListener('click', () => {
       this.isDirty = true;
       this.cartItems.push({
@@ -569,17 +695,19 @@ export class OrderFormPage {
       this.updateCalculationSummary();
     });
 
-    // Back button with confirm if dirty
     const handleBack = async () => {
       if (this.isDirty) {
         const confirm = await showConfirmModal({
           title: 'Hủy bỏ thay đổi?',
-          message: 'Bạn có các thông tin đơn hàng chưa được lưu. Rời khỏi trang này sẽ làm mất dữ liệu vừa nhập.',
+          message: 'Bạn có thông tin đơn hàng chưa lưu. Rời khỏi trang sẽ bỏ qua các chỉnh sửa vừa nhập.',
           confirmText: 'Rời đi',
-          cancelText: 'Tiếp tục chỉnh sửa',
+          cancelText: 'Tiếp tục sửa',
           isDanger: true,
         });
         if (!confirm) return;
+      }
+      if (this.boundOutsideClick) {
+        document.removeEventListener('click', this.boundOutsideClick);
       }
       this.onNavigate('orders');
     };
@@ -591,27 +719,29 @@ export class OrderFormPage {
     this.container.querySelectorAll('input[name="discountRadio"]').forEach((radio) => {
       radio.addEventListener('change', (e) => {
         this.isDirty = true;
-        this.discountType = (e.target as HTMLInputElement).value as DiscountType;
+        this.discountType = normalizeDiscountType((e.target as HTMLInputElement).value);
 
         const inputsWrap = this.container.querySelector('#discount-inputs-wrap') as HTMLElement;
         const label = this.container.querySelector('#discount-value-label') as HTMLElement;
+        const valInput = this.container.querySelector('#discountValue') as HTMLInputElement;
 
         if (this.discountType === 'none') {
           if (inputsWrap) inputsWrap.style.display = 'none';
           this.discountValue = 0;
+          if (valInput) valInput.value = '0';
         } else {
           if (inputsWrap) inputsWrap.style.display = 'block';
-          if (label) {
-            if (this.discountType === 'percent') label.textContent = 'Tỷ lệ chiết khấu (%)';
-            else if (this.discountType === 'amount') label.textContent = 'Số tiền bớt trực tiếp (VNĐ)';
-            else if (this.discountType === 'override') label.textContent = 'Tổng giá chốt thỏa thuận (VNĐ)';
+          if (label) label.textContent = this.getDiscountValueLabel();
+          if (this.discountType === 'final' && this.discountValue === 0) {
+            const { subtotal } = this.getCurrentTotals();
+            this.discountValue = subtotal;
+            if (valInput) valInput.value = String(subtotal);
           }
         }
         this.updateCalculationSummary();
       });
     });
 
-    // Discount value input
     const discountValInput = this.container.querySelector('#discountValue') as HTMLInputElement;
     discountValInput?.addEventListener('input', () => {
       this.isDirty = true;
@@ -619,65 +749,90 @@ export class OrderFormPage {
       this.updateCalculationSummary();
     });
 
-    // Discount note input
     const discountNoteInput = this.container.querySelector('#discountNote') as HTMLInputElement;
     discountNoteInput?.addEventListener('input', () => {
       this.isDirty = true;
       this.discountNote = discountNoteInput.value;
     });
 
-    // Deposit input
     const depositInput = this.container.querySelector('#deposit') as HTMLInputElement;
     depositInput?.addEventListener('input', () => {
       this.isDirty = true;
-      this.deposit = Math.max(0, parseInt(depositInput.value || '0', 10));
+      this.depositInputValue = depositInput.value;
       this.updateCalculationSummary();
     });
 
-    // Quick deposit buttons
     this.container.querySelector('#btn-quick-dep-0')?.addEventListener('click', () => {
       this.isDirty = true;
-      this.deposit = 0;
+      this.depositInputValue = '0';
       if (depositInput) depositInput.value = '0';
       this.updateCalculationSummary();
     });
 
     this.container.querySelector('#btn-quick-dep-50')?.addEventListener('click', () => {
       this.isDirty = true;
-      const subtotal = this.cartItems.reduce(
-        (acc, it) => acc + it.quantity * ((it.customPrice ?? it.originalPrice) || 0),
-        0
-      );
-      let total = subtotal;
-      if (this.discountType === 'amount') total = Math.max(0, subtotal - this.discountValue);
-      else if (this.discountType === 'percent') total = Math.max(0, subtotal - (subtotal * this.discountValue) / 100);
-      else if (this.discountType === 'override') total = this.discountValue;
-
-      this.deposit = Math.round(total / 2);
-      if (depositInput) depositInput.value = String(this.deposit);
+      const { finalTotal } = this.getCurrentTotals();
+      const half = Math.round(finalTotal / 2);
+      this.depositInputValue = String(half);
+      if (depositInput) depositInput.value = String(half);
       this.updateCalculationSummary();
     });
 
     this.container.querySelector('#btn-quick-dep-full')?.addEventListener('click', () => {
       this.isDirty = true;
-      const subtotal = this.cartItems.reduce(
-        (acc, it) => acc + it.quantity * ((it.customPrice ?? it.originalPrice) || 0),
-        0
-      );
-      let total = subtotal;
-      if (this.discountType === 'amount') total = Math.max(0, subtotal - this.discountValue);
-      else if (this.discountType === 'percent') total = Math.max(0, subtotal - (subtotal * this.discountValue) / 100);
-      else if (this.discountType === 'override') total = this.discountValue;
-
-      this.deposit = total;
-      if (depositInput) depositInput.value = String(this.deposit);
+      const { finalTotal } = this.getCurrentTotals();
+      this.depositInputValue = String(finalTotal);
+      if (depositInput) depositInput.value = String(finalTotal);
       this.updateCalculationSummary();
     });
 
-    // Form submit
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       await this.handleSubmit(form);
+    });
+  }
+
+  private renderCustomerAutocomplete(
+    suggestions: Customer[],
+    dropdown: HTMLElement,
+    nameInput: HTMLInputElement,
+    phoneInput: HTMLInputElement,
+    addressInput: HTMLInputElement
+  ): void {
+    if (!dropdown) return;
+    if (suggestions.length === 0) {
+      dropdown.style.display = 'none';
+      return;
+    }
+
+    dropdown.innerHTML = suggestions
+      .map(
+        (c) => `
+        <div class="autocomplete-item" data-id="${escapeHtml(c.id)}">
+          <div style="font-weight: 700; color: var(--text-primary);">${escapeHtml(c.name)}</div>
+          <div style="font-size: 11px; color: var(--text-muted);">
+            ${c.phone ? `SĐT: ${escapeHtml(c.phone)}` : ''}
+            ${c.address ? ` • ${escapeHtml(c.address)}` : ''}
+          </div>
+        </div>
+      `
+      )
+      .join('');
+
+    dropdown.style.display = 'block';
+    dropdown.querySelectorAll('.autocomplete-item').forEach((item) => {
+      item.addEventListener('click', () => {
+        const id = item.getAttribute('data-id');
+        const cust = suggestions.find((c) => c.id === id);
+        if (cust) {
+          this.selectedCustomerId = cust.id;
+          if (nameInput) nameInput.value = cust.name;
+          if (phoneInput) phoneInput.value = cust.phone || '';
+          if (addressInput) addressInput.value = cust.address || '';
+          dropdown.style.display = 'none';
+          this.isDirty = true;
+        }
+      });
     });
   }
 
@@ -686,24 +841,28 @@ export class OrderFormPage {
 
     form.querySelectorAll('.form-error').forEach((el) => (el.textContent = ''));
 
-    const customerName = (form.querySelector('#customerName') as HTMLInputElement).value;
-    const phone = (form.querySelector('#phone') as HTMLInputElement).value;
-    const address = (form.querySelector('#address') as HTMLInputElement).value;
-    const orderDate = (form.querySelector('#orderDate') as HTMLInputElement).value;
-    const deliveryDate = (form.querySelector('#deliveryDate') as HTMLInputElement).value;
-    const status = (form.querySelector('#status') as HTMLSelectElement).value as OrderStatus;
-    const note = (form.querySelector('#note') as HTMLTextAreaElement).value;
+    const customerName = (form.querySelector('#customerName') as HTMLInputElement).value.trim();
+    const phone = (form.querySelector('#phone') as HTMLInputElement).value.trim();
+    const address = (form.querySelector('#address') as HTMLInputElement).value.trim();
+    const orderDate = (form.querySelector('#orderDate') as HTMLInputElement).value.trim();
+    const soldTime = (form.querySelector('#soldTime') as HTMLInputElement).value.trim();
+    const deliveryDate = (form.querySelector('#deliveryDate') as HTMLInputElement).value.trim();
+    const status = (form.querySelector('#status') as HTMLSelectElement).value.trim();
+    const note = (form.querySelector('#note') as HTMLTextAreaElement).value.trim();
+    const depositRaw = (form.querySelector('#deposit') as HTMLInputElement).value.trim();
+    const depositVal = depositRaw !== '' ? Math.max(0, Number(depositRaw)) : undefined;
 
     const formData: OrderFormData = {
       customerName,
       phone,
       address,
       items: this.cartItems,
-      discountType: this.discountType,
+      discountType: this.discountType as DiscountType,
       discountValue: this.discountValue,
       discountNote: this.discountNote,
-      deposit: this.deposit,
+      deposit: depositRaw,
       orderDate,
+      soldTime,
       deliveryDate,
       status,
       note,
@@ -715,62 +874,54 @@ export class OrderFormPage {
         const errEl = form.querySelector(`#err-${field}`) as HTMLElement;
         if (errEl) errEl.textContent = msg;
       }
-      toast.show('Chưa đủ thông tin', 'Vui lòng kiểm tra lại các trường được đánh dấu đỏ.', 'error');
+      toast.show('Chưa đủ thông tin', 'Vui lòng kiểm tra lại các mục báo đỏ.', 'error');
       return;
     }
 
+    const soldAt = soldTime ? `${orderDate}T${soldTime}` : undefined;
+
     const submitBtn = form.querySelector('#form-btn-submit') as HTMLButtonElement;
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Đang lưu đơn hàng...';
+    submitBtn.textContent = 'Đang lưu...';
     this.isSubmitting = true;
 
     try {
+      const payload = {
+        customer: {
+          id: this.selectedCustomerId,
+          name: customerName,
+          phone: phone || undefined,
+          address: address || undefined,
+        },
+        items: this.cartItems,
+        orderDate,
+        soldAt,
+        deliveryDate: deliveryDate || undefined,
+        discountType: this.discountType as DiscountType,
+        discountValue: this.discountValue,
+        discountNote: this.discountNote.trim() || undefined,
+        deposit: depositVal,
+        status: status || undefined,
+        note: note || undefined,
+      };
+
       if (this.existingOrder) {
-        await orderService.updateOrder(this.existingOrder.id, {
-          customer: {
-            name: customerName,
-            phone,
-            address,
-          },
-          items: this.cartItems,
-          orderDate,
-          deliveryDate,
-          discountType: this.discountType,
-          discountValue: this.discountValue,
-          discountNote: this.discountNote,
-          deposit: this.deposit,
-          status,
-          note,
-        });
-
-        toast.show('Thành công', `Đã lưu cập nhật cho đơn hàng ${this.existingOrder.id}`, 'success');
+        await orderService.updateOrder(this.existingOrder.id, payload);
+        toast.show('Đã lưu', `Đã cập nhật đơn hàng ${this.existingOrder.id}.`, 'success');
       } else {
-        const created = await orderService.addOrder({
-          customer: {
-            name: customerName,
-            phone,
-            address,
-          },
-          items: this.cartItems,
-          orderDate,
-          deliveryDate,
-          discountType: this.discountType,
-          discountValue: this.discountValue,
-          discountNote: this.discountNote,
-          deposit: this.deposit,
-          status,
-          note,
-        });
-
-        toast.show('Thành công', `Đã tạo đơn hàng mới mã ${created.id}`, 'success');
+        const created = await orderService.addOrder(payload);
+        toast.show('Đã lưu', `Đã tạo đơn hàng mới ${created.id}.`, 'success');
       }
 
       this.isDirty = false;
+      if (this.boundOutsideClick) {
+        document.removeEventListener('click', this.boundOutsideClick);
+      }
       this.onNavigate('orders');
     } catch (err) {
       toast.show('Lỗi lưu đơn hàng', err instanceof Error ? err.message : String(err), 'error');
       submitBtn.disabled = false;
-      submitBtn.innerHTML = `<span>${icons.check}</span> <span>${this.existingOrder ? 'Lưu thay đổi' : 'Tạo đơn hàng'}</span>`;
+      submitBtn.innerHTML = `${icons.check} <span>${this.existingOrder ? 'Lưu thay đổi' : 'Lưu đơn hàng'}</span>`;
       this.isSubmitting = false;
     }
   }

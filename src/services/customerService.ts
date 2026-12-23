@@ -11,8 +11,8 @@ class CustomerService {
   private customers: Customer[] = [];
   private isInitialized = false;
 
-  public async init(): Promise<Customer[]> {
-    if (this.isInitialized) return this.customers;
+  public async init(forceReload = false): Promise<Customer[]> {
+    if (this.isInitialized && !forceReload) return this.customers;
 
     if (isTauriEnvironment()) {
       try {

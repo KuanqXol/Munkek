@@ -25,15 +25,16 @@ export interface CustomerSnapshot {
 
 export interface Order {
   id: string; // e.g. "ORD-0001"
-  orderDate: string; // YYYY-MM-DD (ngày ghi nhận đơn, mặc định hôm nay)
-  deliveryDate?: string; // YYYY-MM-DD (ngày hẹn giao, tùy chọn)
-  createdAt: string; // ISO 8601
+  orderDate: string; // YYYY-MM-DD (ngày bán, đồng bộ từ soldAt để lọc ngày & tương thích ngược)
+  soldAt?: string; // YYYY-MM-DDTHH:mm hoặc ISO (thời điểm bán chỉnh được, độc lập với createdAt)
+  deliveryDate?: string; // YYYY-MM-DD (ngày hẹn giao - thông tin bổ sung / dữ liệu cũ)
+  createdAt: string; // ISO 8601 (thời điểm tạo bản ghi, giữ cố định)
   updatedAt: string; // ISO 8601
 
   // Customer information
   customer?: CustomerSnapshot;
   customerId?: string;
-  customerName: string; // "Khách không xác định" nếu không nhập
+  customerName: string; // "Chưa ghi tên khách" nếu không nhập
   phone?: string;
   address?: string;
   note?: string; // Ghi chú tự do
@@ -68,6 +69,73 @@ export interface OrdersDocument {
 }
 
 export const CURRENT_SCHEMA_VERSION = 2;
+
+export const UNNAMED_CUSTOMER_LABEL = 'Chưa ghi tên khách';
+
+const LEGACY_UNNAMED_SET = new Set([
+  '',
+  'khách không xác định',
+  'chưa ghi tên khách',
+  'khách vãng lai',
+]);
+
+export function isUnnamedCustomer(name?: string | null): boolean {
+  if (!name) return true;
+  return LEGACY_UNNAMED_SET.has(String(name).trim().toLowerCase());
+}
+
+export function getDisplayCustomerName(name?: string | null): string {
+  if (isUnnamedCustomer(name)) return UNNAMED_CUSTOMER_LABEL;
+  return String(name).trim();
+}
+
+export function normalizeDiscountType(raw?: string | null): 'none' | 'percent' | 'fixed' | 'final' {
+  if (raw === 'percent') return 'percent';
+  if (raw === 'fixed' || raw === 'amount') return 'fixed';
+  if (raw === 'final' || raw === 'override' || raw === 'target_total') return 'final';
+  return 'none';
+}
+
+export interface OrderPaymentSummary {
+  total: number;
+  collected: number;
+  remaining: number;
+  hasLegacyPaymentTracking: boolean;
+}
+
+/**
+ * Single source of truth for collected vs remaining amount across Details Modal, CSV export, and Analytics.
+ */
+export function getOrderPaymentSummary(
+  order: Pick<Order, 'finalTotal' | 'total' | 'deposit' | 'status'>
+): OrderPaymentSummary {
+  const total = Math.max(0, Math.round(Number(order.finalTotal ?? order.total) || 0));
+  const status = order.status ? String(order.status) : undefined;
+  const hasExplicitDeposit = order.deposit !== undefined && order.deposit !== null;
+  const deposit = hasExplicitDeposit ? Math.max(0, Math.round(Number(order.deposit) || 0)) : 0;
+
+  if (status === 'cancelled') {
+    return { total, collected: 0, remaining: 0, hasLegacyPaymentTracking: true };
+  }
+
+  if (status === 'completed') {
+    return { total, collected: total, remaining: 0, hasLegacyPaymentTracking: hasExplicitDeposit };
+  }
+
+  if (status === 'pending' || status === 'preparing') {
+    const collected = Math.min(total, deposit);
+    const remaining = Math.max(0, total - collected);
+    return { total, collected, remaining, hasLegacyPaymentTracking: true };
+  }
+
+  // Direct POS sales without legacy delivery status: treated as collected in full unless partial deposit was explicitly recorded
+  if (hasExplicitDeposit && deposit < total) {
+    const collected = Math.min(total, deposit);
+    return { total, collected, remaining: Math.max(0, total - collected), hasLegacyPaymentTracking: true };
+  }
+
+  return { total, collected: total, remaining: 0, hasLegacyPaymentTracking: hasExplicitDeposit };
+}
 
 export const ORDER_STATUS_LABELS: Record<string, string> = {
   pending: 'Chờ giao',
@@ -152,8 +220,8 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
   if (!phone && raw.phone) {
     phone = String(raw.phone).trim();
   }
-  if (!customerName) {
-    customerName = 'Khách không xác định';
+  if (isUnnamedCustomer(customerName)) {
+    customerName = UNNAMED_CUSTOMER_LABEL;
   }
 
   // Items resolution
@@ -207,9 +275,7 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
   const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
 
   // Discount resolution
-  let discountType = (raw.discountType as DiscountType) || 'none';
-  if (discountType === 'amount') discountType = 'fixed';
-  if (discountType === 'override') discountType = 'final';
+  const discountType: DiscountType = normalizeDiscountType(raw.discountType as string | undefined);
 
   let discountValue = Math.max(0, Number(raw.discountValue) || 0);
   let discountAmount = Math.max(0, Number(raw.discountAmount) || 0);
@@ -224,13 +290,18 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
     finalTotal = subtotal;
   }
 
-  // Dates
+  // Dates (keep soldAt optional for legacy records so we never fabricate a sale time)
   const now = new Date().toISOString();
-  const orderDate = String(raw.orderDate || now.split('T')[0]);
-  const deliveryDate = raw.deliveryDate ? String(raw.deliveryDate) : undefined;
+  const soldAt = typeof raw.soldAt === 'string' && raw.soldAt.trim() ? raw.soldAt.trim() : undefined;
+  const soldDateMatch = soldAt ? soldAt.match(/^(\d{4}-\d{2}-\d{2})/) : null;
+  const orderDate = String(raw.orderDate || (soldDateMatch ? soldDateMatch[1] : now.split('T')[0]));
+  const deliveryDate = typeof raw.deliveryDate === 'string' && raw.deliveryDate.trim() ? raw.deliveryDate.trim() : undefined;
   const createdAt = String(raw.createdAt || now);
   const updatedAt = String(raw.updatedAt || now);
   const note = raw.note ? String(raw.note).trim() : undefined;
+  const deposit = raw.deposit !== undefined && raw.deposit !== null && raw.deposit !== '' ? Math.max(0, Number(raw.deposit) || 0) : undefined;
+  const status = typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : undefined;
+  const payment = getOrderPaymentSummary({ finalTotal, total: finalTotal, deposit, status });
 
   // Legacy summary helpers
   const totalQty = items.reduce((s, it) => s + it.quantity, 0);
@@ -243,6 +314,7 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
     ...raw,
     id,
     orderDate,
+    soldAt,
     deliveryDate,
     createdAt,
     updatedAt,
@@ -267,8 +339,8 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
     productName: primaryName,
     quantity: totalQty,
     unitPrice: items[0]?.unitPrice || 0,
-    deposit: raw.deposit !== undefined ? Number(raw.deposit) : undefined,
-    remaining: raw.remaining !== undefined ? Number(raw.remaining) : Math.max(0, finalTotal - (Number(raw.deposit) || 0)),
-    status: raw.status ? String(raw.status) : undefined,
+    deposit,
+    remaining: payment.remaining,
+    status,
   };
 }

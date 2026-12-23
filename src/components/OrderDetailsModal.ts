@@ -1,6 +1,21 @@
-import { Order, ORDER_STATUS_LABELS, ORDER_STATUS_BADGE_CLASSES, DISCOUNT_TYPE_LABELS } from '../models/Order';
-import { formatCurrency, formatDate, formatDateTime, getDeliveryUrgency, escapeHtml } from '../utils/formatters';
-import { toast } from './Toast';
+import {
+  type Order,
+  ORDER_STATUS_LABELS,
+  ORDER_STATUS_BADGE_CLASSES,
+  DISCOUNT_TYPE_LABELS,
+  getDisplayCustomerName,
+  getOrderPaymentSummary,
+  isUnnamedCustomer,
+} from '../models/Order.ts';
+import {
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatSoldDateTime,
+  getDeliveryUrgency,
+  escapeHtml,
+} from '../utils/formatters.ts';
+import { toast } from './Toast.ts';
 
 export function showOrderDetailsModal(
   order: Order,
@@ -9,71 +24,86 @@ export function showOrderDetailsModal(
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
 
-  const statusLabel = order.status ? (ORDER_STATUS_LABELS[order.status] || order.status) : 'Hoàn tất';
-  const statusBadge = order.status ? (ORDER_STATUS_BADGE_CLASSES[order.status] || 'badge-completed') : 'badge-completed';
-  const urgency = getDeliveryUrgency(order.deliveryDate, order.status);
-  const remaining = order.remaining ?? 0;
+  const displayCustomer = getDisplayCustomerName(order.customer?.name || order.customerName);
+  const unnamed = isUnnamedCustomer(order.customer?.name || order.customerName);
+  const phone = order.customer?.phone || order.phone || '';
+  const address = order.customer?.address || order.address || '';
+
+  const soldInfo = formatSoldDateTime(order.soldAt, order.orderDate);
+  const payment = getOrderPaymentSummary(order);
 
   const items = order.items || [];
   const totalQuantity = order.quantity || items.reduce((sum, it) => sum + (it.quantity || 1), 0);
 
+  const hasExtraTracking = Boolean(
+    order.deliveryDate || order.status || order.deposit !== undefined || payment.remaining > 0
+  );
+  const statusLabel = order.status ? ORDER_STATUS_LABELS[order.status] || order.status : '';
+  const statusBadge = order.status ? ORDER_STATUS_BADGE_CLASSES[order.status] || 'badge-neutral' : '';
+  const urgency = order.deliveryDate ? getDeliveryUrgency(order.deliveryDate, order.status) : null;
+
   overlay.innerHTML = `
-    <div class="modal-card" style="max-width: 580px;">
+    <div class="modal-card" style="max-width: 600px;">
       <div class="modal-header">
         <div>
-          <div style="font-size: 11px; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.5px;">
-            Chi tiết đơn hàng
-          </div>
+          <div class="modal-kicker">Chi tiết giao dịch</div>
           <h3 class="modal-title" style="margin-top: 2px;">
-            ${escapeHtml(order.id)} - ${escapeHtml(order.customer?.name || order.customerName)}
+            <span class="code-text">${escapeHtml(order.id)}</span>
+            <span style="color: var(--text-muted); font-weight: 500; margin: 0 6px;">•</span>
+            <span>${escapeHtml(displayCustomer)}</span>
           </h3>
         </div>
-        <button class="modal-close-btn" id="modal-close-btn">✕</button>
+        <button class="modal-close-btn" id="modal-close-btn" type="button" aria-label="Đóng">✕</button>
       </div>
 
-      <div class="modal-body">
-        <div style="display: flex; gap: 8px; margin-bottom: 16px;">
-          <span class="badge ${statusBadge}" style="font-size: 13px; padding: 5px 10px;">${statusLabel}</span>
-          <span class="urgency-badge ${urgency.className}" style="font-size: 13px; padding: 5px 10px;">${urgency.label}</span>
-        </div>
-
-        <!-- Customer Card -->
-        <div style="background-color: #faf8f5; border-radius: var(--radius-md); padding: 14px 16px; border: 1px solid var(--border-color); display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px;">
+      <div class="modal-body" style="max-height: 74vh; overflow-y: auto;">
+        <!-- Sale Time & Customer Info -->
+        <div class="detail-info-grid">
           <div>
-            <div style="font-size: 11px; color: var(--text-muted); font-weight: 700;">NGƯỜI MUA</div>
-            <div style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-top: 2px;">
-              ${escapeHtml(order.customer?.name || order.customerName)}
-            </div>
+            <div class="detail-label">THỜI ĐIỂM BÁN</div>
+            <div class="detail-value">${escapeHtml(soldInfo.fullLabel)}</div>
           </div>
           <div>
-            <div style="font-size: 11px; color: var(--text-muted); font-weight: 700;">SỐ ĐIỆN THOẠI</div>
-            <div style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-top: 2px;">
-              ${order.customer?.phone || order.phone ? escapeHtml(order.customer?.phone || order.phone) : '<span style="color: var(--text-muted); font-weight: normal;">Chưa lưu</span>'}
-            </div>
+            <div class="detail-label">NGƯỜI MUA</div>
+            <div class="detail-value ${unnamed ? 'is-muted' : ''}">${escapeHtml(displayCustomer)}</div>
           </div>
-          <div style="grid-column: span 2;">
-            <div style="font-size: 11px; color: var(--text-muted); font-weight: 700;">ĐỊA CHỈ / HẸN NHẬN BÁNH</div>
-            <div style="font-size: 13px; color: var(--text-secondary); margin-top: 2px;">
-              ${order.customer?.address ? escapeHtml(order.customer.address) : 'Nhận trực tiếp tại tiệm'}
+          ${
+            phone
+              ? `
+            <div>
+              <div class="detail-label">SỐ ĐIỆN THOẠI</div>
+              <div class="detail-value">${escapeHtml(phone)}</div>
             </div>
-          </div>
+          `
+              : ''
+          }
+          ${
+            address
+              ? `
+            <div style="${phone ? '' : 'grid-column: span 2;'}">
+              <div class="detail-label">ĐỊA CHỈ</div>
+              <div class="detail-value">${escapeHtml(address)}</div>
+            </div>
+          `
+              : ''
+          }
         </div>
 
-        <!-- Mooncake Cart Items List -->
+        <!-- Product Items List -->
         <div style="margin-bottom: 16px;">
           <div style="font-size: 12px; font-weight: 700; color: var(--text-secondary); margin-bottom: 6px; display: flex; justify-content: space-between;">
-            <span>DANH SÁCH BÁNH ĐÃ ĐẶT</span>
-            <span>Tổng: <strong>${totalQuantity}</strong> chiếc / hộp</span>
+            <span>SẢN PHẨM TRONG ĐƠN</span>
+            <span>Tổng số lượng: <strong>${totalQuantity}</strong></span>
           </div>
 
           <div style="border: 1px solid var(--border-color); border-radius: var(--radius-sm); overflow: hidden;">
             <table class="data-table" style="font-size: 13px; margin: 0;">
               <thead>
                 <tr>
-                  <th>Tên bánh</th>
-                  <th style="width: 60px; text-align: center;">SL</th>
-                  <th style="width: 110px; text-align: right;">Đơn giá</th>
-                  <th style="width: 110px; text-align: right;">Thành tiền</th>
+                  <th>Sản phẩm</th>
+                  <th style="width: 84px; text-align: center;">SL</th>
+                  <th class="col-num" style="width: 115px;">Đơn giá</th>
+                  <th class="col-num" style="width: 120px;">Thành tiền</th>
                 </tr>
               </thead>
               <tbody>
@@ -81,23 +111,33 @@ export function showOrderDetailsModal(
                   items.length > 0
                     ? items
                         .map((it) => {
-                          const price = (it.customPrice !== undefined && it.customPrice >= 0 ? it.customPrice : it.originalPrice) ?? it.unitPrice ?? 0;
-                          const lineTotal = it.quantity * price;
-                          const hasDiscount = it.customPrice !== undefined && it.originalPrice !== undefined && it.customPrice < it.originalPrice;
+                          const price =
+                            it.unitPrice ??
+                            (it.customPrice !== undefined && it.customPrice >= 0 ? it.customPrice : it.originalPrice) ??
+                            0;
+                          const lineTotal = it.lineTotal ?? it.quantity * price;
+                          const hasCustomDiscount =
+                            it.originalPrice !== undefined && price < it.originalPrice;
+                          const unitSuffix = it.unit ? ` ${escapeHtml(it.unit)}` : '';
 
                           return `
                         <tr>
                           <td>
-                            <strong>${escapeHtml(it.productName)}</strong>
+                            <div style="font-weight: 700; color: var(--text-primary);">${escapeHtml(it.productName)}</div>
                             ${
-                              hasDiscount
-                                ? `<span style="font-size: 11px; color: #15803d; display: block;">Giá ưu đãi riêng: ${formatCurrency(it.customPrice!)}</span>`
+                              it.productCategory
+                                ? `<span style="font-size: 11px; color: var(--text-muted);">${escapeHtml(it.productCategory)}</span>`
+                                : ''
+                            }
+                            ${
+                              hasCustomDiscount
+                                ? `<span style="font-size: 11px; color: var(--success); display: block;">Giá niêm yết: ${formatCurrency(it.originalPrice)} → bán ${formatCurrency(price)}</span>`
                                 : ''
                             }
                           </td>
-                          <td style="text-align: center;"><strong>${it.quantity}</strong></td>
-                          <td style="text-align: right;">${formatCurrency(price)}</td>
-                          <td style="text-align: right; font-weight: 700; color: var(--primary);">
+                          <td style="text-align: center; white-space: nowrap;"><strong>${it.quantity}</strong>${unitSuffix}</td>
+                          <td class="col-num">${formatCurrency(price)}</td>
+                          <td class="col-num" style="font-weight: 700; color: var(--primary);">
                             ${formatCurrency(lineTotal)}
                           </td>
                         </tr>
@@ -108,8 +148,8 @@ export function showOrderDetailsModal(
                     <tr>
                       <td><strong>${escapeHtml(order.productName)}</strong></td>
                       <td style="text-align: center;"><strong>${order.quantity}</strong></td>
-                      <td style="text-align: right;">${formatCurrency(order.unitPrice)}</td>
-                      <td style="text-align: right; font-weight: 700; color: var(--primary);">${formatCurrency(order.total)}</td>
+                      <td class="col-num">${formatCurrency(order.unitPrice)}</td>
+                      <td class="col-num" style="font-weight: 700; color: var(--primary);">${formatCurrency(payment.total)}</td>
                     </tr>
                   `
                 }
@@ -119,78 +159,100 @@ export function showOrderDetailsModal(
         </div>
 
         <!-- Financial Summary -->
-        <div style="background-color: #faf8f5; border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 14px 16px; margin-bottom: 16px;">
-          <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px;">
+        <div class="detail-finance-box">
+          <div class="detail-finance-row">
             <span style="color: var(--text-muted);">Tạm tính:</span>
-            <span>${formatCurrency(order.subtotal || order.total)}</span>
+            <span class="tabular-num">${formatCurrency(order.subtotal || payment.total)}</span>
           </div>
 
           ${
-            order.discountType && order.discountType !== 'none'
+            order.discountType && order.discountType !== 'none' && order.discountAmount > 0
               ? `
-            <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px; color: #15803d;">
+            <div class="detail-finance-row" style="color: var(--success);">
               <span>
-                Giảm giá (${DISCOUNT_TYPE_LABELS[order.discountType] || order.discountType}
-                ${order.discountNote ? ` - ${escapeHtml(String(order.discountNote))}` : ''}):
+                Giảm giá (${escapeHtml(DISCOUNT_TYPE_LABELS[order.discountType] || order.discountType)}${order.discountNote ? ` — ${escapeHtml(String(order.discountNote))}` : ''}):
               </span>
-              <span>-${formatCurrency(Math.max(0, (order.subtotal || order.total) - order.total))}</span>
+              <span class="tabular-num">-${formatCurrency(order.discountAmount)}</span>
             </div>
           `
               : ''
           }
 
-          <div style="display: flex; justify-content: space-between; font-size: 15px; font-weight: 800; border-top: 1px dashed var(--border-color); padding-top: 8px; margin-bottom: 6px;">
-            <span style="color: var(--text-primary);">Tổng thanh toán:</span>
-            <span style="color: var(--primary);">${formatCurrency(order.total)}</span>
+          <div class="detail-finance-total">
+            <span>Tổng thanh toán:</span>
+            <span class="tabular-num" style="color: var(--primary);">${formatCurrency(payment.total)}</span>
           </div>
 
-          <div style="display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 6px;">
-            <span style="color: var(--text-muted);">Tiền cọc đã nhận:</span>
-            <span style="color: #15803d; font-weight: 700;">${formatCurrency(order.deposit || 0)}</span>
-          </div>
-
-          <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 800; border-top: 1px solid var(--border-color); padding-top: 8px;">
-            <span style="color: #c2410c;">Số tiền còn lại phải thu:</span>
-            <span style="color: #c2410c;">${formatCurrency(remaining)}</span>
-          </div>
-        </div>
-
-        <!-- Dates & Note -->
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; font-size: 13px; margin-bottom: 12px;">
-          <div>
-            <span style="color: var(--text-muted);">Ngày nhận đơn:</span>
-            <strong style="display: block; margin-top: 2px;">${formatDate(order.orderDate)}</strong>
-          </div>
-          <div>
-            <span style="color: var(--text-muted);">Hẹn ngày lấy/giao:</span>
-            <strong style="display: block; margin-top: 2px; color: var(--primary);">${formatDate(order.deliveryDate)}</strong>
-          </div>
+          ${
+            hasExtraTracking
+              ? `
+            <div class="detail-finance-row" style="margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--border-color);">
+              <span style="color: var(--text-muted);">Đã thu:</span>
+              <span class="tabular-num" style="color: var(--success); font-weight: 700;">${formatCurrency(payment.collected)}</span>
+            </div>
+            ${
+              payment.remaining > 0
+                ? `
+              <div class="detail-finance-row" style="font-weight: 700; color: var(--warning);">
+                <span>Còn lại phải thu:</span>
+                <span class="tabular-num">${formatCurrency(payment.remaining)}</span>
+              </div>
+            `
+                : ''
+            }
+          `
+              : ''
+          }
         </div>
 
         ${
           order.note
             ? `
-          <div style="background: #fffbeb; border: 1px solid #fef3c7; border-radius: var(--radius-sm); padding: 10px 14px; font-size: 13px; color: #92400e; margin-bottom: 12px;">
+          <div class="detail-note-box">
             <strong>Ghi chú:</strong> ${escapeHtml(order.note)}
           </div>
         `
             : ''
         }
 
-        <div style="font-size: 11px; color: var(--text-muted); text-align: right;">
-          Tạo lúc: ${formatDateTime(order.createdAt)}
+        ${
+          hasExtraTracking && (order.deliveryDate || statusLabel)
+            ? `
+          <div class="detail-extra-box">
+            <div class="detail-label" style="margin-bottom: 6px;">THÔNG TIN BỔ SUNG</div>
+            <div style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 13px;">
+              ${statusLabel ? `<span class="badge ${statusBadge}">${escapeHtml(statusLabel)}</span>` : ''}
+              ${
+                order.deliveryDate
+                  ? `<span>Hẹn giao: <strong>${formatDate(order.deliveryDate)}</strong></span>`
+                  : ''
+              }
+              ${
+                urgency
+                  ? `<span class="urgency-badge ${urgency.className}">${escapeHtml(urgency.label)}</span>`
+                  : ''
+              }
+            </div>
+          </div>
+        `
+            : ''
+        }
+
+        <div class="detail-audit-line">
+          Tạo bản ghi lúc: ${escapeHtml(formatDateTime(order.createdAt))}
+          ${order.updatedAt && order.updatedAt !== order.createdAt ? ` • Cập nhật lần cuối: ${escapeHtml(formatDateTime(order.updatedAt))}` : ''}
         </div>
       </div>
 
       <div class="modal-footer">
-        <button class="btn btn-secondary btn-sm" id="modal-btn-copy-summary">
-          📋 Sao chép tóm tắt đơn
+        <button class="btn btn-secondary btn-sm" id="modal-btn-copy-summary" type="button">
+          Sao chép tóm tắt
         </button>
-        <button class="btn btn-secondary btn-sm" id="modal-btn-close">
+        <button class="btn btn-secondary btn-sm" id="modal-btn-close" type="button">
           Đóng
         </button>
-        <button class="btn btn-primary btn-sm" id="modal-btn-edit">
-          ✏️ Chỉnh sửa đơn
+        <button class="btn btn-primary btn-sm" id="modal-btn-edit" type="button">
+          Chỉnh sửa đơn
         </button>
       </div>
     </div>
@@ -199,8 +261,14 @@ export function showOrderDetailsModal(
   document.body.appendChild(overlay);
 
   const close = () => {
+    document.removeEventListener('keydown', handleKeyDown);
     overlay.remove();
   };
+
+  const handleKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') close();
+  };
+  document.addEventListener('keydown', handleKeyDown);
 
   overlay.querySelector('#modal-close-btn')?.addEventListener('click', close);
   overlay.querySelector('#modal-btn-close')?.addEventListener('click', close);
@@ -210,29 +278,39 @@ export function showOrderDetailsModal(
     onEditRequested(order.id);
   });
 
-  // Copy order summary to clipboard (convenient for messaging customers on Zalo)
   overlay.querySelector('#modal-btn-copy-summary')?.addEventListener('click', async () => {
     const itemsText =
       items.length > 0
-        ? items.map((it) => `- ${it.quantity}x ${it.productName}: ${formatCurrency(it.quantity * ((it.customPrice ?? it.originalPrice) ?? it.unitPrice ?? 0))}`).join('\n')
-        : `- ${order.quantity}x ${order.productName}: ${formatCurrency(order.total)}`;
+        ? items
+            .map((it) => {
+              const price = it.unitPrice ?? it.customPrice ?? it.originalPrice ?? 0;
+              const unitStr = it.unit ? ` ${it.unit}` : '';
+              return `- ${it.quantity}${unitStr} ${it.productName}: ${formatCurrency(it.lineTotal ?? it.quantity * price)}`;
+            })
+            .join('\n')
+        : `- ${order.quantity}x ${order.productName}: ${formatCurrency(payment.total)}`;
 
-    const text = `🥮 [MunKek] XÁC NHẬN ĐƠN HÀNG #${order.id}
-Khách hàng: ${order.customer?.name || order.customerName}
-${order.customer?.phone ? `SĐT: ${order.customer.phone}\n` : ''}${order.customer?.address ? `Địa chỉ nhận: ${order.customer.address}\n` : ''}
-Chi tiết bánh:
-${itemsText}
-
-Tổng thanh toán: ${formatCurrency(order.total)}
-Đã đặt cọc: ${formatCurrency(order.deposit || 0)}
-Còn lại thu khi giao: ${formatCurrency(remaining)}
-Hẹn ngày nhận: ${formatDate(order.deliveryDate)}
-${order.note ? `Ghi chú: ${order.note}\n` : ''}
-Cảm ơn bạn đã ủng hộ MunKek!`;
+    const lines = [
+      `[MunKek] ĐƠN HÀNG #${order.id}`,
+      `Thời gian bán: ${soldInfo.fullLabel}`,
+      !unnamed ? `Khách hàng: ${displayCustomer}` : '',
+      phone ? `SĐT: ${phone}` : '',
+      address ? `Địa chỉ: ${address}` : '',
+      '',
+      'Sản phẩm:',
+      itemsText,
+      '',
+      order.discountAmount > 0 ? `Tạm tính: ${formatCurrency(order.subtotal)}` : '',
+      order.discountAmount > 0 ? `Giảm giá: -${formatCurrency(order.discountAmount)}` : '',
+      `Tổng thanh toán: ${formatCurrency(payment.total)}`,
+      payment.remaining > 0 ? `Đã thu: ${formatCurrency(payment.collected)} | Còn lại: ${formatCurrency(payment.remaining)}` : '',
+      order.deliveryDate ? `Ngày hẹn giao: ${formatDate(order.deliveryDate)}` : '',
+      order.note ? `Ghi chú: ${order.note}` : '',
+    ].filter((line, idx, arr) => !(line === '' && arr[idx - 1] === ''));
 
     try {
-      await navigator.clipboard.writeText(text);
-      toast.show('Đã sao chép', 'Đã copy tóm tắt đơn hàng vào bộ nhớ tạm để gửi tin nhắn.', 'success');
+      await navigator.clipboard.writeText(lines.join('\n').trim());
+      toast.show('Đã sao chép', 'Đã sao chép tóm tắt đơn hàng để gửi cho khách.', 'success');
     } catch {
       toast.show('Thông báo', 'Không thể sao chép tự động.', 'info');
     }

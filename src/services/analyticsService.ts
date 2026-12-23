@@ -1,4 +1,8 @@
-import type { Order } from '../models/Order.ts';
+import {
+  type Order,
+  getOrderPaymentSummary,
+  isUnnamedCustomer,
+} from '../models/Order.ts';
 import { getProductCategoryLabel, getProductUnitLabel, UNCATEGORIZED_LABEL } from '../models/Product.ts';
 import { orderService } from './orderService.ts';
 import { productService } from './productService.ts';
@@ -271,23 +275,22 @@ class AnalyticsService {
     const totalFinalValue = orders.reduce((sum, o) => sum + o.finalTotal, 0);
     const avgOrderValue = totalOrders > 0 ? Math.round(totalFinalValue / totalOrders) : 0;
 
-    // Cashflow: Collected vs Remaining
+    // Cashflow: Collected vs Remaining (unified formula via getOrderPaymentSummary)
     let totalCollected = 0;
     let totalRemaining = 0;
     let completedOrdersCount = 0;
     let pendingOrdersCount = 0;
 
     orders.forEach((o) => {
-      const isCompleted = o.status === 'completed';
-      if (isCompleted) {
+      const pay = getOrderPaymentSummary(o);
+      totalCollected += pay.collected;
+      totalRemaining += pay.remaining;
+
+      const isPendingLegacy = o.status === 'pending' || o.status === 'preparing';
+      if (!isPendingLegacy && pay.remaining === 0) {
         completedOrdersCount++;
-        totalCollected += o.finalTotal;
       } else {
         pendingOrdersCount++;
-        const dep = Math.min(o.deposit !== undefined ? Number(o.deposit) : 0, o.finalTotal);
-        const rem = Math.max(0, o.finalTotal - dep);
-        totalCollected += dep;
-        totalRemaining += rem;
       }
     });
 
@@ -307,7 +310,7 @@ class AnalyticsService {
     // Distinct identified customers
     const knownCustomerNames = new Set<string>();
     orders.forEach((o) => {
-      if (o.customerName && o.customerName !== 'Khách không xác định') {
+      if (!isUnnamedCustomer(o.customerName)) {
         knownCustomerNames.add(o.customerName);
       }
     });
@@ -329,7 +332,7 @@ class AnalyticsService {
     const customerMap: Record<string, { name: string; phone?: string; totalSpent: number; orderCount: number; totalQty: number; discounts: number; dates: string[] }> = {};
 
     orders.forEach((o) => {
-      if (!o.customerName || o.customerName === 'Khách không xác định') return;
+      if (isUnnamedCustomer(o.customerName)) return;
       const key = (o.phone ? `${o.customerName}_${o.phone}` : o.customerName).toLowerCase();
       if (!customerMap[key]) {
         customerMap[key] = {
@@ -361,8 +364,8 @@ class AnalyticsService {
 
     // First and Latest customer
     const sortedByDate = [...orders].sort((a, b) => a.orderDate.localeCompare(b.orderDate));
-    const firstWithCust = sortedByDate.find((o) => o.customerName !== 'Khách không xác định');
-    const latestWithCust = [...sortedByDate].reverse().find((o) => o.customerName !== 'Khách không xác định');
+    const firstWithCust = sortedByDate.find((o) => !isUnnamedCustomer(o.customerName));
+    const latestWithCust = [...sortedByDate].reverse().find((o) => !isUnnamedCustomer(o.customerName));
 
     // 3. Products & Category Analytics
     const prodMap: Record<
@@ -519,7 +522,7 @@ class AnalyticsService {
         biggestDiscountOrder = o;
       }
 
-      if (o.customerName === 'Khách không xác định') {
+      if (isUnnamedCustomer(o.customerName)) {
         anonymousCount++;
       }
       if (o.items.length <= 1) {
@@ -659,7 +662,7 @@ class AnalyticsService {
         allProdMap[it.productName] = (allProdMap[it.productName] || 0) + it.quantity;
       });
 
-      if (o.customerName && o.customerName !== 'Khách không xác định') {
+      if (!isUnnamedCustomer(o.customerName)) {
         const k = o.customerName.toLowerCase();
         if (!allCustSpends[k]) allCustSpends[k] = { name: o.customerName, spent: 0, count: 0 };
         allCustSpends[k].spent += o.finalTotal;
@@ -720,7 +723,7 @@ class AnalyticsService {
     const mostProfitableProduct = Object.entries(profitByProduct).sort((a, b) => b[1] - a[1])[0];
 
     // 9. Data Quality
-    const ordersWithoutCustomerCount = orders.filter((o) => o.customerName === 'Khách không xác định').length;
+    const ordersWithoutCustomerCount = orders.filter((o) => isUnnamedCustomer(o.customerName)).length;
     const productsWithoutImageCount = allProducts.filter((p) => !p.imageUrl).length;
     const productsWithoutPriceCount = allProducts.filter((p) => !p.unitPrice || p.unitPrice <= 0).length;
     const abnormalZeroTotalOrdersCount = orders.filter((o) => o.finalTotal === 0).length;

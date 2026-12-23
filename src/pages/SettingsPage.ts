@@ -125,14 +125,14 @@ export class SettingsPage {
             <div style="background: #faf8f5; border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between;">
               <div>
                 <div style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px;">
-                  Bảng giá Bánh Trung Thu (${products.length} loại)
+                  Bảng giá Sản phẩm (${products.length} mặt hàng)
                 </div>
                 <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-bottom: 12px;">
-                  Xuất danh mục các loại bánh, số trứng, trọng lượng và đơn giá niêm yết để in hoặc lưu trữ.
+                  Xuất danh mục sản phẩm, nhóm hàng, đơn vị và đơn giá bán để lưu trữ hoặc in bảng giá.
                 </p>
               </div>
-              <button class="btn btn-secondary" id="btn-export-products-csv" style="width: 100%;">
-                <span>📥</span> Xuất menu bánh ra Excel
+              <button class="btn btn-secondary" id="btn-export-products-csv" style="width: 100%;" type="button">
+                <span>📥</span> Xuất danh mục ra Excel
               </button>
             </div>
           </div>
@@ -194,7 +194,7 @@ export class SettingsPage {
               </div>
               <div>
                 <div style="font-size: 15px; font-weight: 700; color: var(--text-primary);">
-                  MunKek - Quản lý Bán Bánh Trung Thu
+                  MunKek - Sổ Bán Hàng Offline
                 </div>
                 <div style="font-size: 12px; color: var(--text-muted);">
                   Phiên bản v0.1.0 (Windows Offline)
@@ -219,6 +219,11 @@ export class SettingsPage {
       try {
         const selected = await storageService.pickDataFolder();
         if (selected) {
+          await Promise.all([
+            productService.init(),
+            orderService.init(),
+            customerService.init(true),
+          ]);
           toast.show('Thành công', `Đã chuyển sang thư mục: ${selected}`, 'success');
           this.render();
         }

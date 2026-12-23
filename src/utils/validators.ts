@@ -1,4 +1,4 @@
-import type { DiscountType, OrderItem } from '../models/Order.ts';
+import { type DiscountType, type OrderItem, normalizeDiscountType } from '../models/Order.ts';
 import type { ProductType } from '../models/Product.ts';
 
 export interface OrderFormData {
@@ -9,21 +9,24 @@ export interface OrderFormData {
   discountType: DiscountType;
   discountValue: number | string;
   discountNote?: string;
-  deposit: number | string;
+  deposit?: number | string;
   orderDate: string;
-  deliveryDate: string;
-  status: string;
+  soldTime?: string;
+  deliveryDate?: string;
+  status?: string;
   note?: string;
 }
 
 export interface ProductFormData {
   name: string;
-  type: ProductType;
-  eggCount: number | string;
-  weight: number | string;
+  type?: ProductType;
+  category?: string;
+  unit?: string;
+  eggCount?: number | string;
+  weight?: number | string;
   unitPrice: number | string;
   costPrice?: number | string;
-  isAvailable: boolean;
+  isAvailable?: boolean;
   description?: string;
 }
 
@@ -35,12 +38,9 @@ export interface ValidationResult {
 export function validateOrderForm(data: OrderFormData): ValidationResult {
   const errors: Record<string, string> = {};
 
-  // Customer Name
-  if (!data.customerName || !data.customerName.trim()) {
-    errors.customerName = 'Vui lòng nhập tên khách hàng hoặc biệt danh.';
-  }
+  // Customer info is completely optional and can be added later
 
-  // Items in order
+  // Items in order: at least 1 valid product + quantity
   if (!data.items || data.items.length === 0) {
     errors.items = 'Vui lòng chọn hoặc nhập ít nhất 1 sản phẩm cho đơn hàng.';
   } else {
@@ -54,48 +54,50 @@ export function validateOrderForm(data: OrderFormData): ValidationResult {
         errors.items = `Số lượng của "${it.productName}" phải lớn hơn 0.`;
         break;
       }
-      const price = it.customPrice !== undefined ? Number(it.customPrice) : Number(it.originalPrice);
-      if (isNaN(price) || price < 0) {
+      const rawPrice = it.unitPrice ?? it.customPrice ?? it.originalPrice;
+      const price = Number(rawPrice);
+      if (rawPrice === undefined || isNaN(price) || price < 0) {
         errors.items = `Đơn giá của "${it.productName}" không được để trống hoặc âm.`;
         break;
       }
     }
   }
 
-  // Discount validation
-  if (data.discountType === 'percent') {
+  // Discount validation (unified across legacy & canonical aliases)
+  const normDiscount = normalizeDiscountType(data.discountType);
+  if (normDiscount === 'percent') {
     const pct = Number(data.discountValue);
     if (isNaN(pct) || pct < 0 || pct > 100) {
-      errors.discountValue = 'Tỷ lệ chiết khấu phải từ 0% đến 100%.';
+      errors.discountValue = 'Tỷ lệ giảm phải từ 0% đến 100%.';
     }
-  } else if (data.discountType === 'amount') {
+  } else if (normDiscount === 'fixed') {
     const amt = Number(data.discountValue);
     if (isNaN(amt) || amt < 0) {
-      errors.discountValue = 'Số tiền giảm giá không được âm.';
+      errors.discountValue = 'Số tiền giảm không được âm.';
     }
-  } else if (data.discountType === 'override') {
+  } else if (normDiscount === 'final') {
     const ov = Number(data.discountValue);
     if (isNaN(ov) || ov < 0) {
-      errors.discountValue = 'Giá thỏa thuận chốt đơn không được âm.';
+      errors.discountValue = 'Giá chốt đơn không được âm.';
     }
   }
 
-  // Deposit
-  const dep = Number(data.deposit);
-  if (isNaN(dep) || dep < 0) {
-    errors.deposit = 'Tiền đặt cọc không được âm.';
+  // Optional deposit
+  if (data.deposit !== undefined && data.deposit !== '') {
+    const dep = Number(data.deposit);
+    if (isNaN(dep) || dep < 0) {
+      errors.deposit = 'Tiền đặt cọc không được âm.';
+    }
   }
 
-  // Order date
+  // Sale date
   if (!data.orderDate) {
-    errors.orderDate = 'Vui lòng chọn ngày nhận đơn.';
+    errors.orderDate = 'Vui lòng chọn ngày bán.';
   }
 
-  // Delivery date
-  if (!data.deliveryDate) {
-    errors.deliveryDate = 'Vui lòng chọn ngày hẹn giao bánh.';
-  } else if (data.orderDate && data.deliveryDate < data.orderDate) {
-    errors.deliveryDate = 'Ngày hẹn giao không thể trước ngày nhận đơn.';
+  // Delivery date (optional; only validate ordering if provided)
+  if (data.deliveryDate && data.orderDate && data.deliveryDate < data.orderDate) {
+    errors.deliveryDate = 'Ngày hẹn giao không thể trước ngày bán.';
   }
 
   return {
@@ -108,12 +110,12 @@ export function validateProductForm(data: ProductFormData): ValidationResult {
   const errors: Record<string, string> = {};
 
   if (!data.name || !data.name.trim()) {
-    errors.name = 'Vui lòng nhập tên bánh.';
+    errors.name = 'Vui lòng nhập tên sản phẩm.';
   }
 
   const price = Number(data.unitPrice);
-  if (isNaN(price) || price <= 0) {
-    errors.unitPrice = 'Đơn giá bán phải lớn hơn 0 VNĐ.';
+  if (data.unitPrice === '' || isNaN(price) || price < 0) {
+    errors.unitPrice = 'Đơn giá bán không hợp lệ.';
   }
 
   if (data.costPrice !== undefined && data.costPrice !== '') {

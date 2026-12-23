@@ -1,4 +1,11 @@
-import { type Order, ORDER_STATUS_LABELS, DISCOUNT_TYPE_LABELS, normalizeOrder } from '../models/Order.ts';
+import {
+  type Order,
+  ORDER_STATUS_LABELS,
+  DISCOUNT_TYPE_LABELS,
+  getDisplayCustomerName,
+  getOrderPaymentSummary,
+  normalizeOrder,
+} from '../models/Order.ts';
 import {
   type Product,
   getProductCategoryLabel,
@@ -7,7 +14,7 @@ import {
 import { orderService } from './orderService.ts';
 import { productService } from './productService.ts';
 import { isTauriEnvironment, storageService } from './storageService.ts';
-import { getTodayString, formatDate } from '../utils/formatters.ts';
+import { getTodayString, formatDate, formatSoldDateTime } from '../utils/formatters.ts';
 
 export interface BackupResult {
   success: boolean;
@@ -41,6 +48,7 @@ class BackupService {
   public generateOrdersCsvContent(orders: Order[]): string {
     const headers = [
       'Mã đơn',
+      'Thời điểm bán',
       'Tên khách hàng',
       'Số điện thoại',
       'Địa chỉ giao',
@@ -51,9 +59,8 @@ class BackupService {
       'Tiền giảm (VNĐ)',
       'Lý do giảm giá',
       'Tổng thanh toán (VNĐ)',
-      'Tiền cọc (VNĐ)',
+      'Đã thu (VNĐ)',
       'Còn lại phải thu (VNĐ)',
-      'Ngày bán',
       'Ngày hẹn giao',
       'Trạng thái',
       'Ghi chú',
@@ -72,26 +79,29 @@ class BackupService {
               })
               .join('; ')
           : order.productName;
-      const statusText = order.status ? (ORDER_STATUS_LABELS[order.status] || order.status) : 'Hoàn tất';
+      const statusText = order.status ? ORDER_STATUS_LABELS[order.status] || order.status : 'Đã ghi bán';
       const discountTypeText = order.discountType ? DISCOUNT_TYPE_LABELS[order.discountType] || order.discountType : 'Không';
       const discountAmount = Math.max(0, (order.subtotal || order.total) - order.total);
+      const payment = getOrderPaymentSummary(order);
+      const soldInfo = formatSoldDateTime(order.soldAt, order.orderDate);
+      const customerLabel = getDisplayCustomerName(order.customer?.name || order.customerName);
 
       return [
         this.escapeCsvCell(order.id),
-        this.escapeCsvCell(order.customer?.name || order.customerName || ''),
+        this.escapeCsvCell(soldInfo.fullLabel),
+        this.escapeCsvCell(customerLabel),
         this.escapeCsvCell(order.customer?.phone || order.phone || ''),
-        this.escapeCsvCell(order.customer?.address || ''),
+        this.escapeCsvCell(order.customer?.address || order.address || ''),
         this.escapeCsvCell(itemsDetail),
         totalQty,
         order.subtotal || order.total,
         this.escapeCsvCell(discountTypeText),
         discountAmount,
         this.escapeCsvCell(String(order.discountNote || '')),
-        order.total,
-        order.deposit || 0,
-        order.remaining ?? 0,
-        this.escapeCsvCell(formatDate(order.orderDate)),
-        this.escapeCsvCell(formatDate(order.deliveryDate)),
+        payment.total,
+        payment.collected,
+        payment.remaining,
+        this.escapeCsvCell(order.deliveryDate ? formatDate(order.deliveryDate) : ''),
         this.escapeCsvCell(statusText),
         this.escapeCsvCell(order.note || ''),
         this.escapeCsvCell(order.createdAt),
