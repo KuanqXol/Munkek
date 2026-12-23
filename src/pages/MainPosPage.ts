@@ -1,7 +1,7 @@
 import { productService } from '../services/productService.ts';
 import { orderService } from '../services/orderService.ts';
 import { customerService } from '../services/customerService.ts';
-import { imageService } from '../services/imageService.ts';
+import { DEFAULT_PRODUCT_PLACEHOLDER, imageService } from '../services/imageService.ts';
 import {
   type Product,
   formatProductSpecialtyMeta,
@@ -84,13 +84,11 @@ export class MainPosPage {
       }
     }
 
-    // Resolve ONLY real shop-uploaded product images (leave missing images empty for compact text cards)
     for (const p of this.products) {
-      if (p.imageUrl && p.imageUrl.trim()) {
-        const url = await imageService.resolveImageUrl(p.imageUrl);
-        if (url && !url.startsWith('data:image/svg+xml')) {
-          this.resolvedImages.set(p.id, url);
-        }
+      if (!p.imageUrl?.trim()) continue;
+      const url = await imageService.resolveImageUrl(p.imageUrl);
+      if (url !== DEFAULT_PRODUCT_PLACEHOLDER) {
+        this.resolvedImages.set(p.id, url);
       }
     }
 
@@ -113,7 +111,7 @@ export class MainPosPage {
                 type="text"
                 id="pos-search-input"
                 class="form-control"
-                placeholder="Tìm nhanh sản phẩm theo tên, nhóm hàng, mã số (gõ không dấu)..."
+                placeholder="Tìm theo tên, nhóm hoặc mã sản phẩm…"
                 value="${escapeHtml(this.searchQuery)}"
                 autocomplete="off"
                 aria-label="Tìm sản phẩm"
@@ -365,7 +363,6 @@ export class MainPosPage {
         const qty = this.cart.get(p.id) || 0;
         const isSelected = qty > 0;
         const imgUrl = !this.brokenImageIds.has(p.id) ? this.resolvedImages.get(p.id) : undefined;
-        const hasRealImage = Boolean(imgUrl);
         const catLabel = getProductCategoryLabel(p);
         const catTone = getCategoryBadgeTone(catLabel);
         const unitLabel = getProductUnitLabel(p);
@@ -373,71 +370,68 @@ export class MainPosPage {
 
         return `
           <article
-            class="pos-product-card ${hasRealImage ? 'has-image' : 'no-image'} ${isSelected ? 'selected' : ''}"
+            class="pos-product-card ${catTone} ${isSelected ? 'selected' : ''}"
             data-product-id="${escapeHtml(p.id)}"
           >
-            ${
-              hasRealImage
-                ? `
-              <div class="pos-card-img-wrap">
+            <div class="pos-card-media">
+              <div class="pos-card-art" aria-hidden="true"><span class="pos-card-mark"></span></div>
+              ${imgUrl ? `
                 <img
-                  src="${escapeHtml(imgUrl!)}"
-                  alt="${escapeHtml(p.name)}"
+                  src="${escapeHtml(imgUrl)}"
+                  alt=""
                   class="pos-card-img"
                   data-img-pid="${escapeHtml(p.id)}"
                   loading="lazy"
+                  decoding="async"
                 />
-                <span class="pos-card-badge ${catTone}">${escapeHtml(catLabel)}</span>
-              </div>
-            `
-                : `
-              <div class="pos-card-head-compact">
-                <span class="pos-cat-tag ${catTone}">
-                  <span class="cat-dot"></span>
-                  <span>${escapeHtml(catLabel)}</span>
-                </span>
-                <span class="pos-card-code">${escapeHtml(p.id)}</span>
-              </div>
-            `
-            }
+              ` : ''}
+            </div>
 
             <div class="pos-card-body">
+              <span class="pos-card-category" title="${escapeHtml(catLabel)}">${escapeHtml(catLabel)}</span>
               <h4 class="pos-card-title" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h4>
               ${
                 specialtyMeta.length > 0
                   ? `<div class="pos-card-meta">${escapeHtml(specialtyMeta.join(' • '))}</div>`
-                  : `<div class="pos-card-meta"></div>`
+                  : ''
               }
-              <div class="pos-card-price tabular-num">
-                <span>${formatCurrency(p.unitPrice)}</span>${unitLabel ? `<span class="pos-card-unit"> / ${escapeHtml(unitLabel)}</span>` : ''}
-              </div>
             </div>
 
-            <div class="pos-card-footer" onclick="event.stopPropagation();">
-              ${this.renderCardActionControls(p, qty)}
+            <div class="pos-card-bottom">
+              <div class="pos-card-price">
+                <span class="tabular-num">${formatCurrency(p.unitPrice)}</span>
+                ${unitLabel ? `<span class="pos-card-unit">/ ${escapeHtml(unitLabel)}</span>` : ''}
+              </div>
+              <div class="pos-card-footer">${this.renderCardActionControls(p, qty)}</div>
             </div>
           </article>
         `;
       })
       .join('');
 
-    // Graceful fallback if any real product image fails to load
     gridContainer.querySelectorAll<HTMLImageElement>('img[data-img-pid]').forEach((img) => {
-      img.addEventListener('error', () => {
-        const pid = img.getAttribute('data-img-pid');
-        if (pid && !this.brokenImageIds.has(pid)) {
-          this.brokenImageIds.add(pid);
-          this.renderProductsGrid();
-        }
-      });
+      const showImage = () => img.classList.add('is-loaded');
+      const showFallback = () => {
+        const productId = img.dataset.imgPid;
+        if (productId) this.brokenImageIds.add(productId);
+        img.remove();
+      };
+
+      if (img.complete) {
+        if (img.naturalWidth > 0) showImage();
+        else showFallback();
+      } else {
+        img.addEventListener('load', showImage, { once: true });
+        img.addEventListener('error', showFallback, { once: true });
+      }
     });
 
     // Attach card click & stepper events
     gridContainer.querySelectorAll('.pos-product-card').forEach((card) => {
       const id = card.getAttribute('data-product-id');
       if (!id) return;
-      card.addEventListener('click', () => {
-        this.incrementProduct(id);
+      card.addEventListener('click', (event) => {
+        if (!(event.target as Element).closest('.pos-card-footer')) this.incrementProduct(id);
       });
     });
 
@@ -452,8 +446,9 @@ export class MainPosPage {
           class="pos-quick-add-btn btn-inc"
           data-id="${escapeHtml(p.id)}"
           aria-label="Thêm ${escapeHtml(p.name)}"
+          title="Thêm vào đơn"
         >
-          <span>+ Thêm</span>
+          <span aria-hidden="true">+</span>
         </button>
       `;
     }
@@ -559,7 +554,7 @@ export class MainPosPage {
   }
 
   private updateCardUi(productId: string): void {
-    const card = this.container.querySelector(`.pos-product-card[data-product-id="${productId}"]`);
+    const card = this.container.querySelector(`.pos-product-card[data-product-id="${CSS.escape(productId)}"]`);
     if (!card) return;
 
     const prod = this.products.find((p) => p.id === productId);
@@ -570,8 +565,13 @@ export class MainPosPage {
 
     const footer = card.querySelector('.pos-card-footer');
     if (footer) {
+      const focusedControl = footer.contains(document.activeElement) ? document.activeElement : null;
       footer.innerHTML = this.renderCardActionControls(prod, qty);
       this.attachCardFooterEvents(footer);
+      if (focusedControl) {
+        const control = focusedControl.classList.contains('btn-dec') && qty > 0 ? '.btn-dec' : '.btn-inc';
+        footer.querySelector<HTMLButtonElement>(control)?.focus({ preventScroll: true });
+      }
     }
   }
 
@@ -612,10 +612,9 @@ export class MainPosPage {
       if (items.length === 0) {
         cartItemsEl.innerHTML = `
           <div class="pos-cart-empty-compact">
+            <span class="pos-cart-empty-icon" aria-hidden="true">${icons.orders}</span>
             <div class="pos-cart-empty-title">Chưa có sản phẩm trong đơn</div>
-            <p class="pos-cart-empty-hint">
-              Bấm vào thẻ bên trái để thêm nhanh, sau đó chọn giảm giá hoặc lưu đơn ngay.
-            </p>
+            <p class="pos-cart-empty-hint">Chọn sản phẩm để bắt đầu tạo đơn.</p>
           </div>
         `;
       } else {

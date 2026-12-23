@@ -5,7 +5,7 @@
 **Hướng thiết kế**: Web bán hàng hiện đại gọn gàng trên nền sáng giấy ngà ấm, ưu tiên tốc độ ghi đơn và độ tin cậy của sổ sách bán hàng cho chủ shop đa nhóm hàng (Bánh Trung Thu, Hoa, Son và các nhóm tự đặt).
 
 - **Nhận diện thị giác**: Nền giấy ngà trung tính (`#FAF7F2`), thẻ trắng sắc nét (`#FFFFFF`), chữ mực đậm rõ (`#1F1A17`), và một màu nhấn **đỏ mận sâu (`#7A1F38`)** dùng tập trung cho thao tác chính, sản phẩm đang được chọn và tổng tiền thanh toán.
-- **Không lặp lại hình giữ chỗ rỗng**: Sản phẩm có ảnh của shop hiển thị ảnh đầy đủ (`object-fit: cover`, có fallback khi ảnh lỗi); sản phẩm thiếu ảnh chuyển sang **thẻ gọn có nhãn nhận diện nhóm hàng** (chấm màu nhẹ + tên nhóm + mã), nhường toàn bộ không gian cho tên sản phẩm, giá/đơn vị và nút thêm nhanh một chạm.
+- **Ảnh và minh họa sản phẩm**. Mọi thẻ có cùng khung ảnh 4:3, thu về 8:5 trong cửa sổ thấp. Ảnh tải lên hiển thị trọn khung hình với `object-fit: contain`. Khi thiếu ảnh hoặc ảnh lỗi, minh họa theo nhóm hàng dùng chính khung đó. Nhãn nhóm, tên và giá nằm dưới ảnh.
 
 ---
 
@@ -47,8 +47,8 @@ Nhận diện nhẹ theo nhóm hàng (`.cat-tone-*`): Son (mận), Hoa (hồng �
 ## 4. Layout, Components & Interactions
 
 - **Tạo đơn (Split-screen POS — tham chiếu Shopify POS & Square)**:
-  - Lưới sản phẩm bên trái (`minmax(194px, 1fr)`, `grid-auto-rows: max-content`), giỏ hàng cố định bên phải (`376px`, co còn `312px` ở `≤1080px`).
-  - Thao tác 1 bấm: thẻ chưa chọn có nút `+ Thêm`; khi đã chọn chuyển sang thanh stepper `− SL +` trên nền đỏ mận nhẹ.
+  - Lưới sản phẩm bên trái, mỗi cột từ `190px` ở cửa sổ rộng và `168px` ở cửa sổ hẹp. Giỏ hàng bên phải rộng `376px`, co còn `312px` ở `≤1080px`.
+  - Bấm thẻ hoặc nút `+` cạnh giá để thêm vào giỏ. Khi đã chọn, nút thêm chuyển thành bộ chỉnh số lượng `− SL +`.
   - Giỏ trống hiển thị khung hướng dẫn ngắn gọn, không bỏ trống mảng trắng lớn. Món vừa thêm có phản hồi flash màu mận nhạt (`.is-just-added`).
   - Tổng thanh toán và nút **TẠO ĐƠN HÀNG** neo cố định ở chân khung giỏ nên luôn với tới được ở `900 × 600` và khi giỏ dài.
 - **Đơn hàng, Sản phẩm, Khách hàng (tham chiếu Carbon Data Table)**:
