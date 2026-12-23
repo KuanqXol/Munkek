@@ -323,7 +323,8 @@ export class ProductsPage {
     const availableUnits = productService.getSuggestedUnits();
 
     let selectedImageRef = existing?.imageUrl;
-    let selectedImagePreset = getProductImagePreset(existing ?? {});
+    let chosenImagePreset = existing?.imagePreset;
+    const initialImagePreset = getProductImagePreset(existing ?? {});
     let previewPhotoUrl = await imageService.resolveImageUrl(selectedImageRef);
     let pendingPhoto: Blob | undefined;
     let savingProduct = false;
@@ -359,7 +360,7 @@ export class ProductsPage {
               <div class="product-image-options">
                 ${Object.entries(PRODUCT_IMAGE_PRESETS).map(([key, preset]) => `
                   <label class="product-image-option">
-                    <input type="radio" name="product-image-preset" value="${key}" ${!selectedImageRef && selectedImagePreset === key ? 'checked' : ''} />
+                    <input type="radio" name="product-image-preset" value="${key}" ${!selectedImageRef && initialImagePreset === key ? 'checked' : ''} />
                     <img src="${preset.url}" alt="" width="768" height="576" />
                     <span>${preset.label}</span>
                   </label>
@@ -572,6 +573,7 @@ export class ProductsPage {
         const val = (e.currentTarget as HTMLElement).getAttribute('data-val');
         if (val && categoryInput) {
           categoryInput.value = val;
+          categoryInput.dispatchEvent(new Event('input', { bubbles: true }));
           // Gently suggest matching unit if unit is currently empty
           if (unitInput && !unitInput.value.trim()) {
             const lower = val.toLowerCase();
@@ -606,9 +608,14 @@ export class ProductsPage {
 
     const updateImagePreview = () => {
       const hasPhoto = Boolean(selectedImageRef || pendingPhoto);
+      const preset = getProductImagePreset({
+        category: categoryInput.value,
+        type: existing?.type,
+        imagePreset: chosenImagePreset,
+      });
       uploadButton.setAttribute('aria-pressed', String(hasPhoto));
       presetInputs.forEach((input) => {
-        input.checked = !hasPhoto && input.value === selectedImagePreset;
+        input.checked = !hasPhoto && input.value === preset;
       });
       previewEl.hidden = !previewPhotoUrl;
       uploadIcon.hidden = Boolean(previewPhotoUrl);
@@ -624,17 +631,22 @@ export class ProductsPage {
     previewEl.addEventListener('error', showPresetOnError);
     if (previewEl.complete && previewEl.naturalWidth === 0) showPresetOnError();
 
+    categoryInput.addEventListener('input', updateImagePreview);
+
     presetInputs.forEach((input) => {
-      input.addEventListener('change', () => {
+      const choosePreset = () => {
         if (!isProductImagePreset(input.value)) return;
+        if (chosenImagePreset === input.value && !selectedImageRef && !pendingPhoto && !submitButton.disabled) return;
         imageVersion++;
-        selectedImagePreset = input.value;
+        chosenImagePreset = input.value;
         selectedImageRef = undefined;
         pendingPhoto = undefined;
         previewPhotoUrl = undefined;
         submitButton.disabled = false;
         updateImagePreview();
-      });
+      };
+      input.addEventListener('click', choosePreset);
+      input.addEventListener('change', choosePreset);
     });
 
     const handleFile = async (file: File) => {
@@ -737,7 +749,7 @@ export class ProductsPage {
           unitPrice,
           costPrice: costPriceVal,
           imageUrl: unsavedPhotoRef ?? selectedImageRef,
-          imagePreset: selectedImagePreset,
+          imagePreset: chosenImagePreset,
           isVisible: visibleInput.value === 'true',
           description: descInput.value.trim() || undefined,
         };
