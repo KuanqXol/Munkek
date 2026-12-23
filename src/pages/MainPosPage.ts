@@ -1,11 +1,13 @@
 import { productService } from '../services/productService.ts';
 import { orderService } from '../services/orderService.ts';
 import { customerService } from '../services/customerService.ts';
-import { DEFAULT_PRODUCT_PLACEHOLDER, imageService } from '../services/imageService.ts';
+import { imageService, showProductPhotos } from '../services/imageService.ts';
 import {
   type Product,
+  PRODUCT_IMAGE_PRESETS,
   formatProductSpecialtyMeta,
   getProductCategoryLabel,
+  getProductImagePreset,
   getProductUnitLabel,
 } from '../models/Product.ts';
 import type { OrderItem, DiscountType } from '../models/Order.ts';
@@ -87,7 +89,7 @@ export class MainPosPage {
     for (const p of this.products) {
       if (!p.imageUrl?.trim()) continue;
       const url = await imageService.resolveImageUrl(p.imageUrl);
-      if (url !== DEFAULT_PRODUCT_PLACEHOLDER) {
+      if (url) {
         this.resolvedImages.set(p.id, url);
       }
     }
@@ -365,6 +367,7 @@ export class MainPosPage {
         const imgUrl = !this.brokenImageIds.has(p.id) ? this.resolvedImages.get(p.id) : undefined;
         const catLabel = getProductCategoryLabel(p);
         const catTone = getCategoryBadgeTone(catLabel);
+        const preset = PRODUCT_IMAGE_PRESETS[getProductImagePreset(p)];
         const unitLabel = getProductUnitLabel(p);
         const specialtyMeta = formatProductSpecialtyMeta(p);
 
@@ -374,12 +377,12 @@ export class MainPosPage {
             data-product-id="${escapeHtml(p.id)}"
           >
             <div class="pos-card-media">
-              <div class="pos-card-art" aria-hidden="true"><span class="pos-card-mark"></span></div>
+              <img class="product-preset-art" src="${preset.url}" alt="" loading="lazy" decoding="async" />
               ${imgUrl ? `
                 <img
                   src="${escapeHtml(imgUrl)}"
                   alt=""
-                  class="pos-card-img"
+                  class="product-photo"
                   data-img-pid="${escapeHtml(p.id)}"
                   loading="lazy"
                   decoding="async"
@@ -409,22 +412,7 @@ export class MainPosPage {
       })
       .join('');
 
-    gridContainer.querySelectorAll<HTMLImageElement>('img[data-img-pid]').forEach((img) => {
-      const showImage = () => img.classList.add('is-loaded');
-      const showFallback = () => {
-        const productId = img.dataset.imgPid;
-        if (productId) this.brokenImageIds.add(productId);
-        img.remove();
-      };
-
-      if (img.complete) {
-        if (img.naturalWidth > 0) showImage();
-        else showFallback();
-      } else {
-        img.addEventListener('load', showImage, { once: true });
-        img.addEventListener('error', showFallback, { once: true });
-      }
-    });
+    showProductPhotos(gridContainer, (productId) => this.brokenImageIds.add(productId));
 
     // Attach card click & stepper events
     gridContainer.querySelectorAll('.pos-product-card').forEach((card) => {

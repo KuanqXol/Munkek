@@ -786,81 +786,59 @@ summary:focus-visible,
 }
 
 .table-prod-thumb {
+  position: relative;
   width: 40px;
   height: 40px;
+  overflow: hidden;
   border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface-muted);
+}
+
+.product-preset-art,
+.product-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.product-preset-art {
   object-fit: cover;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface-muted);
-  display: block;
 }
 
-.table-prod-monogram {
-  width: 40px;
-  height: 40px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 14px;
-  font-weight: 700;
-  border: 1px solid var(--border-color);
-  background: var(--bg-surface-muted);
-  color: var(--text-secondary);
+.product-photo {
+  object-fit: contain;
+  background: #f4f3f4;
+  opacity: 0;
 }
 
-/* Category Tones (subtle, high-contrast shop labels) */
+.product-photo.is-loaded {
+  opacity: 1;
+}
+
 .cat-tone-plum {
-  --cat-bg: #fbeff2;
   --cat-fg: #7a1f38;
-  --cat-bd: #e8c7d1;
-  --cat-dot: #7a1f38;
 }
 
 .cat-tone-rose {
-  --cat-bg: #fdf1f4;
   --cat-fg: #8c2d52;
-  --cat-bd: #eccad5;
-  --cat-dot: #b0416b;
 }
 
 .cat-tone-amber {
-  --cat-bg: #fbf3e8;
   --cat-fg: #824416;
-  --cat-bd: #e9d3b7;
-  --cat-dot: #a6591e;
 }
 
 .cat-tone-sage {
-  --cat-bg: #edf5f0;
   --cat-fg: #215e3e;
-  --cat-bd: #c6dfcf;
-  --cat-dot: #2b7a50;
 }
 
 .cat-tone-slate {
-  --cat-bg: #eef2f6;
   --cat-fg: #344a63;
-  --cat-bd: #cfd9e4;
-  --cat-dot: #4b6584;
 }
 
 .cat-tone-neutral {
-  --cat-bg: #f4efe8;
   --cat-fg: #544c46;
-  --cat-bd: #e2d8cc;
-  --cat-dot: #7a7068;
-}
-
-.table-prod-monogram.cat-tone-plum,
-.table-prod-monogram.cat-tone-rose,
-.table-prod-monogram.cat-tone-amber,
-.table-prod-monogram.cat-tone-sage,
-.table-prod-monogram.cat-tone-slate,
-.table-prod-monogram.cat-tone-neutral {
-  background: var(--cat-bg);
-  color: var(--cat-fg);
-  border-color: var(--cat-bd);
 }
 
 /* Visibility toggle in ProductsPage */
@@ -1008,124 +986,6 @@ summary:focus-visible,
   border-radius: 9px;
   overflow: hidden;
   flex-shrink: 0;
-}
-
-.pos-card-img {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  background: #f4f3f4;
-  opacity: 0;
-}
-
-.pos-card-img.is-loaded {
-  opacity: 1;
-}
-
-.pos-card-art {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  background:
-    radial-gradient(ellipse at 22% 12%, #ffffffa6, transparent 60%),
-    var(--cat-bg);
-  color: var(--cat-dot);
-}
-
-.pos-card-art::before {
-  content: '';
-  position: absolute;
-  width: 62%;
-  max-width: 116px;
-  aspect-ratio: 1;
-  border: 1px solid var(--cat-bd);
-  border-radius: 50%;
-  background: #ffffff57;
-}
-
-.pos-card-mark {
-  position: relative;
-  width: 38px;
-  height: 38px;
-  border: 2px solid currentColor;
-  border-radius: 9px;
-  background: var(--cat-bd);
-  transform: rotate(-10deg);
-}
-
-.pos-card-mark::after {
-  content: '';
-  position: absolute;
-  inset: 8px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-}
-
-/* The illustrations occupy the same space as a photo. */
-.cat-tone-amber .pos-card-mark,
-.cat-tone-sage .pos-card-mark {
-  width: 47px;
-  height: 47px;
-  border-radius: 36%;
-  box-shadow: 0 5px 0 currentColor;
-  background: radial-gradient(circle, var(--cat-bg) 11%, var(--cat-bd) 12%);
-}
-
-.cat-tone-amber .pos-card-mark::after,
-.cat-tone-sage .pos-card-mark::after {
-  inset: 6px;
-  border-radius: 34%;
-  border-style: double;
-  border-width: 3px;
-}
-
-.cat-tone-rose .pos-card-mark {
-  width: 18px;
-  height: 18px;
-  border: 0;
-  border-radius: 50%;
-  background: currentColor;
-  color: var(--cat-dot);
-  box-shadow: 0 -13px 0 var(--cat-bd), 12px -4px 0 var(--cat-bd),
-    8px 10px 0 var(--cat-bd), -8px 10px 0 var(--cat-bd), -12px -4px 0 var(--cat-bd);
-}
-
-.cat-tone-rose .pos-card-mark::after {
-  inset: 3px;
-  border: 1px solid var(--cat-bg);
-  border-radius: 50%;
-}
-
-.cat-tone-plum .pos-card-mark {
-  width: 21px;
-  height: 31px;
-  margin-top: 15px;
-  border-radius: 3px 3px 6px 6px;
-  transform: rotate(27deg);
-}
-
-.cat-tone-plum .pos-card-mark::after {
-  inset: auto 2px 100%;
-  height: 22px;
-  border: 0;
-  border-radius: 90% 3px 0 0;
-  background: currentColor;
-}
-
-.cat-tone-slate .pos-card-mark {
-  width: 45px;
-  height: 33px;
-  border-radius: 5px;
-}
-
-.cat-tone-slate .pos-card-mark::after {
-  inset: -2px 38%;
-  border: 0;
-  border-radius: 0;
-  background: currentColor;
 }
 
 .pos-card-body {
@@ -2059,6 +1919,79 @@ summary:focus-visible,
 /* =========================================================
    PRODUCTS MODAL HELPERS
    ========================================================= */
+.product-image-presets {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+}
+
+.product-image-presets legend,
+.product-photo-label {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.product-image-presets legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+
+.product-image-options {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.product-image-option {
+  position: relative;
+  display: grid;
+  gap: 5px;
+  padding: 5px;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  text-align: center;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.product-image-option:hover,
+.product-image-option:has(input:checked) {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
+}
+
+.product-image-option:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.product-image-option img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border-radius: var(--radius-sm);
+}
+
+.product-image-option input {
+  position: absolute;
+  inset: 9px 9px auto auto;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.product-key-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(110px, 1fr);
+  gap: 12px;
+}
+
 .img-upload-box {
   display: flex;
   gap: 14px;
@@ -2070,8 +2003,8 @@ summary:focus-visible,
 }
 
 .img-preview-box {
-  width: 72px;
-  height: 72px;
+  width: 80px;
+  aspect-ratio: 4 / 3;
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--bg-card);
@@ -2081,6 +2014,37 @@ summary:focus-visible,
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.img-preview-box img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.product-photo-controls {
+  flex: 1;
+  min-width: 0;
+}
+
+.product-photo-hint {
+  margin: 3px 0 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.product-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.product-photo-clear {
+  color: var(--danger);
+}
+
+.product-photo-clear[hidden] {
+  display: none;
 }
 
 .quick-suggest-row {

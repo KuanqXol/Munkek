@@ -1,8 +1,23 @@
 import { isTauriEnvironment, storageService } from './storageService.ts';
 
-const PLACEHOLDER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180" viewBox="0 0 240 180" fill="none"><rect width="240" height="180" fill="#F4EFE7"/><rect x="86" y="60" width="68" height="60" rx="10" stroke="#C5B9AB" stroke-width="2" fill="#FAF7F2"/><path d="M104 60V54C104 45.1634 111.163 38 120 38C128.837 38 136 45.1634 136 54V60" stroke="#C5B9AB" stroke-width="2" stroke-linecap="round"/><circle cx="111" cy="79" r="3" fill="#C5B9AB"/><circle cx="129" cy="79" r="3" fill="#C5B9AB"/><path d="M108 94C111.5 98 115.5 100 120 100C124.5 100 128.5 98 132 94" stroke="#C5B9AB" stroke-width="2" stroke-linecap="round"/></svg>`;
+export function showProductPhotos(scope: Element, onBrokenPhoto?: (productId: string) => void): void {
+  scope.querySelectorAll<HTMLImageElement>('img[data-img-pid]').forEach((img) => {
+    const showImage = () => img.classList.add('is-loaded');
+    const keepPreset = () => {
+      const productId = img.dataset.imgPid;
+      if (productId) onBrokenPhoto?.(productId);
+      img.remove();
+    };
 
-export const DEFAULT_PRODUCT_PLACEHOLDER = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PLACEHOLDER_SVG)}`;
+    if (img.complete) {
+      if (img.naturalWidth > 0) showImage();
+      else keepPreset();
+    } else {
+      img.addEventListener('load', showImage, { once: true });
+      img.addEventListener('error', keepPreset, { once: true });
+    }
+  });
+}
 
 class ImageService {
   /**
@@ -125,11 +140,11 @@ class ImageService {
    * Resolve an image reference to a displayable URL:
    * - If relative ("images/foo.png"): resolves to Tauri asset URL using convertFileSrc.
    * - If data URL / http: returns as-is.
-   * - If empty: returns DEFAULT_PRODUCT_PLACEHOLDER.
+   * - If unavailable: leaves the caller's selected preset visible.
    */
-  public async resolveImageUrl(imageRef?: string): Promise<string> {
+  public async resolveImageUrl(imageRef?: string): Promise<string | undefined> {
     if (!imageRef || !imageRef.trim()) {
-      return DEFAULT_PRODUCT_PLACEHOLDER;
+      return undefined;
     }
 
     const ref = imageRef.trim();
@@ -148,11 +163,11 @@ class ImageService {
         return convertFileSrc(fullPath);
       } catch (err) {
         console.warn('Could not convert image path to asset URL:', err);
-        return DEFAULT_PRODUCT_PLACEHOLDER;
+        return undefined;
       }
     }
 
-    return DEFAULT_PRODUCT_PLACEHOLDER;
+    return undefined;
   }
 }
 

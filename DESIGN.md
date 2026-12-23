@@ -5,7 +5,8 @@
 **Hướng thiết kế**: Web bán hàng hiện đại gọn gàng trên nền sáng giấy ngà ấm, ưu tiên tốc độ ghi đơn và độ tin cậy của sổ sách bán hàng cho chủ shop đa nhóm hàng (Bánh Trung Thu, Hoa, Son và các nhóm tự đặt).
 
 - **Nhận diện thị giác**: Nền giấy ngà trung tính (`#FAF7F2`), thẻ trắng sắc nét (`#FFFFFF`), chữ mực đậm rõ (`#1F1A17`), và một màu nhấn **đỏ mận sâu (`#7A1F38`)** dùng tập trung cho thao tác chính, sản phẩm đang được chọn và tổng tiền thanh toán.
-- **Ảnh và minh họa sản phẩm**. Mọi thẻ có cùng khung ảnh 4:3, thu về 8:5 trong cửa sổ thấp. Ảnh tải lên hiển thị trọn khung hình với `object-fit: contain`. Khi thiếu ảnh hoặc ảnh lỗi, minh họa theo nhóm hàng dùng chính khung đó. Nhãn nhóm, tên và giá nằm dưới ảnh.
+- **Ảnh và minh họa sản phẩm**. Mọi thẻ có cùng khung ảnh 4:3, thu về 8:5 trong cửa sổ thấp. Ảnh tải lên hiển thị trọn khung hình với `object-fit: contain`. Khi thiếu ảnh hoặc ảnh lỗi, dùng một trong bốn hình mặc định **Bánh, Son, Hoa, Khác**. Nhãn nhóm, tên và giá nằm dưới ảnh.
+- **Form sản phẩm**. Chọn hình mặc định bằng bốn ô minh họa. Ảnh tải lên có nút chọn riêng và được ưu tiên hiển thị. Gỡ ảnh tải lên sẽ hiện lại mẫu đã chọn.
 
 ---
 

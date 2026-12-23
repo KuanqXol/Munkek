@@ -1,4 +1,15 @@
+import { removeVietnameseTones } from '../utils/formatters.ts';
+
 export type ProductType = 'baked' | 'snowskin' | 'box' | 'combo' | 'other';
+
+export const PRODUCT_IMAGE_PRESETS = {
+  cake: { label: 'Bánh', url: '/product-presets/cake.jpg' },
+  lipstick: { label: 'Son', url: '/product-presets/lipstick.jpg' },
+  flower: { label: 'Hoa', url: '/product-presets/flower.jpg' },
+  other: { label: 'Khác', url: '/product-presets/other.jpg' },
+} as const;
+
+export type ProductImagePreset = keyof typeof PRODUCT_IMAGE_PRESETS;
 
 export interface Product {
   id: string; // e.g. "BTT-01", "BOX-01", "SP-01"
@@ -6,6 +17,7 @@ export interface Product {
   unitPrice: number; // Đơn giá bán mặc định (VNĐ)
   costPrice?: number; // Giá vốn (tùy chọn, để tính lợi nhuận)
   imageUrl?: string; // Đường dẫn tương đối trong data/images/ hoặc base64 Data URL
+  imagePreset?: ProductImagePreset;
   category?: string; // Nhóm hàng tự đặt (VD: Bánh Trung Thu, Hoa, Son...)
   unit?: string; // Đơn vị tính tùy chỉnh (VD: cái, hộp, bó, cành, thỏi...)
   type?: ProductType; // Tương thích ngược với dữ liệu bánh cũ
@@ -54,6 +66,20 @@ export const DEFAULT_UNIT_SUGGESTIONS: string[] = [
 ];
 
 export const UNCATEGORIZED_LABEL = 'Chưa phân nhóm';
+
+export function isProductImagePreset(value: unknown): value is ProductImagePreset {
+  return typeof value === 'string' && Object.hasOwn(PRODUCT_IMAGE_PRESETS, value);
+}
+
+export function getProductImagePreset(product: Partial<Product>): ProductImagePreset {
+  if (product.imagePreset) return product.imagePreset;
+
+  const category = removeVietnameseTones(getProductCategoryLabel(product));
+  if (/\bbanh\b/.test(category)) return 'cake';
+  if (/\bson\b/.test(category)) return 'lipstick';
+  if (/\bhoa\b/.test(category)) return 'flower';
+  return 'other';
+}
 
 /**
  * Resolve display category label while remaining backward-compatible with legacy ProductType.
@@ -142,6 +168,7 @@ export function normalizeProduct(raw: Record<string, unknown>, index = 0): Produ
     unitPrice,
     costPrice,
     imageUrl: typeof raw.imageUrl === 'string' && raw.imageUrl.trim() ? raw.imageUrl.trim() : undefined,
+    imagePreset: isProductImagePreset(raw.imagePreset) ? raw.imagePreset : undefined,
     category: rawCategory || undefined,
     unit: rawUnit || undefined,
     type: rawType,

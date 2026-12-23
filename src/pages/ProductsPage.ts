@@ -1,27 +1,20 @@
 import { productService } from '../services/productService.ts';
-import { imageService, DEFAULT_PRODUCT_PLACEHOLDER } from '../services/imageService.ts';
+import { imageService, showProductPhotos } from '../services/imageService.ts';
 import {
   type Product,
+  PRODUCT_IMAGE_PRESETS,
   PRODUCT_TYPE_BADGE_CLASSES,
   formatProductSpecialtyMeta,
   getProductCategoryLabel,
+  getProductImagePreset,
   getProductUnitLabel,
   inferProductTypeFromCategory,
+  isProductImagePreset,
 } from '../models/Product.ts';
-import { formatCurrency, escapeHtml, removeVietnameseTones } from '../utils/formatters.ts';
+import { formatCurrency, escapeHtml } from '../utils/formatters.ts';
 import { showConfirmModal } from '../components/ConfirmModal.ts';
 import { toast } from '../components/Toast.ts';
 import { icons } from '../utils/icons.ts';
-
-function getCategoryThumbTone(category: string): string {
-  const clean = removeVietnameseTones(category);
-  if (clean.includes('son')) return 'cat-tone-plum';
-  if (clean.includes('hoa')) return 'cat-tone-rose';
-  if (clean.includes('deo')) return 'cat-tone-sage';
-  if (clean.includes('hop') || clean.includes('tui') || clean.includes('qua')) return 'cat-tone-slate';
-  if (clean.includes('nuong') || clean.includes('banh')) return 'cat-tone-amber';
-  return 'cat-tone-neutral';
-}
 
 export class ProductsPage {
   private container: HTMLElement;
@@ -36,14 +29,11 @@ export class ProductsPage {
   public async render(): Promise<void> {
     const products = await productService.getAllProducts();
 
-    // Cache image URLs
+    this.imageCache.clear();
     for (const p of products) {
-      if (p.imageUrl) {
-        const url = await imageService.resolveImageUrl(p.imageUrl);
-        this.imageCache.set(p.id, url);
-      } else {
-        this.imageCache.delete(p.id);
-      }
+      if (!p.imageUrl) continue;
+      const url = await imageService.resolveImageUrl(p.imageUrl);
+      if (url) this.imageCache.set(p.id, url);
     }
 
     this.renderLayout();
@@ -189,6 +179,7 @@ export class ProductsPage {
       </div>
     `;
 
+    showProductPhotos(tableWrapper, (productId) => this.imageCache.delete(productId));
     this.attachTableActionEvents(tableWrapper);
   }
 
@@ -197,20 +188,17 @@ export class ProductsPage {
     const typeClass = p.type && PRODUCT_TYPE_BADGE_CLASSES[p.type] ? PRODUCT_TYPE_BADGE_CLASSES[p.type] : 'badge-neutral';
     const unitText = getProductUnitLabel(p, '—');
     const specialtyMeta = formatProductSpecialtyMeta(p);
-    const rawImg = this.imageCache.get(p.id);
-    const hasRealImg = Boolean(rawImg && !rawImg.startsWith('data:image/svg+xml'));
-    const initial = (p.name || 'S').trim().charAt(0).toUpperCase();
-    const toneClass = getCategoryThumbTone(catLabel);
+    const photo = this.imageCache.get(p.id);
+    const preset = PRODUCT_IMAGE_PRESETS[getProductImagePreset(p)];
     const isVisible = p.isVisible !== false;
 
     return `
       <tr data-product-id="${escapeHtml(p.id)}">
         <td>
-          ${
-            hasRealImg
-              ? `<img src="${escapeHtml(rawImg!)}" alt="${escapeHtml(p.name)}" class="table-prod-thumb" loading="lazy" />`
-              : `<div class="table-prod-monogram ${toneClass}" aria-hidden="true">${escapeHtml(initial)}</div>`
-          }
+          <div class="table-prod-thumb">
+            <img class="product-preset-art" src="${preset.url}" alt="" loading="lazy" />
+            ${photo ? `<img class="product-photo" src="${escapeHtml(photo)}" alt="" data-img-pid="${escapeHtml(p.id)}" loading="lazy" />` : ''}
+          </div>
         </td>
         <td>
           <div style="display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap;">
@@ -335,9 +323,8 @@ export class ProductsPage {
     const availableUnits = productService.getSuggestedUnits();
 
     let selectedImageRef = existing?.imageUrl;
-    const previewUrl = existing?.imageUrl
-      ? await imageService.resolveImageUrl(existing.imageUrl)
-      : DEFAULT_PRODUCT_PLACEHOLDER;
+    let selectedImagePreset = getProductImagePreset(existing ?? {});
+    let previewPhotoUrl = await imageService.resolveImageUrl(selectedImageRef);
 
     const currentCategory = existing
       ? existing.category || (existing.type && existing.type !== 'other' ? getProductCategoryLabel(existing) : '')
@@ -365,37 +352,66 @@ export class ProductsPage {
           <div class="modal-body" style="display: flex; flex-direction: column; gap: 14px; max-height: 72vh; overflow-y: auto;">
             <input type="file" id="prod-file-input" accept="image/png, image/jpeg, image/jpg, image/webp, image/svg+xml" style="display: none;" />
 
-            <!-- Image Selector Row -->
+            <fieldset class="product-image-presets">
+              <legend>Hình mặc định</legend>
+              <div class="product-image-options">
+                ${Object.entries(PRODUCT_IMAGE_PRESETS).map(([key, preset]) => `
+                  <label class="product-image-option">
+                    <input type="radio" name="product-image-preset" value="${key}" ${selectedImagePreset === key ? 'checked' : ''} />
+                    <img src="${preset.url}" alt="" width="768" height="576" />
+                    <span>${preset.label}</span>
+                  </label>
+                `).join('')}
+              </div>
+            </fieldset>
+
+            <div class="product-key-fields">
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="prod-name">Tên sản phẩm <span class="required">*</span></label>
+                <input
+                  type="text"
+                  id="prod-name"
+                  class="form-control"
+                  placeholder="VD: Bó hoa hồng phấn"
+                  value="${existing ? escapeHtml(existing.name) : ''}"
+                  required
+                />
+                <div class="form-error" id="err-prod-name"></div>
+              </div>
+
+              <div class="form-group" style="margin-bottom: 0;">
+                <label class="form-label" for="prod-price">Giá bán (VNĐ) <span class="required">*</span></label>
+                <input
+                  type="number"
+                  id="prod-price"
+                  class="form-control"
+                  placeholder="VD: 85000"
+                  value="${existing ? existing.unitPrice : ''}"
+                  min="0"
+                  step="1000"
+                  required
+                />
+                <div class="form-error" id="err-prod-price"></div>
+              </div>
+            </div>
+
+            <!-- Custom photo upload -->
             <div class="img-upload-box">
               <div id="prod-img-preview-wrap" class="img-preview-box" title="Bấm để chọn ảnh từ máy hoặc kéo thả ảnh vào đây">
-                <img id="prod-img-preview" src="${previewUrl}" alt="Ảnh xem trước" style="width: 100%; height: 100%; object-fit: cover;" />
+                <img id="prod-img-preview" src="${escapeHtml(previewPhotoUrl ?? PRODUCT_IMAGE_PRESETS[selectedImagePreset].url)}" alt="Ảnh đang dùng cho sản phẩm" />
               </div>
-              <div style="flex: 1;">
-                <div style="font-weight: 700; font-size: 13px; color: var(--text-primary);">Ảnh sản phẩm (tùy chọn)</div>
-                <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 8px;">Chọn ảnh hoặc kéo thả từ máy tính. Nếu để trống sẽ dùng ảnh mặc định.</div>
-                <div style="display: flex; gap: 8px;">
+              <div class="product-photo-controls">
+                <div class="product-photo-label">Ảnh sản phẩm (tùy chọn)</div>
+                <p class="product-photo-hint">Chọn hoặc kéo thả ảnh từ máy. Ảnh này được ưu tiên hiển thị.</p>
+                <div class="product-photo-actions">
                   <button type="button" class="btn btn-secondary btn-sm" id="btn-pick-prod-img">
                     Chọn ảnh từ máy
                   </button>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-clear-prod-img" style="color: var(--danger); ${selectedImageRef ? '' : 'display: none;'}">
+                  <button type="button" class="btn btn-secondary btn-sm product-photo-clear" id="btn-clear-prod-img" ${selectedImageRef ? '' : 'hidden'}>
                     Xóa ảnh
                   </button>
                 </div>
               </div>
-            </div>
-
-            <!-- Tên sản phẩm -->
-            <div class="form-group" style="margin-bottom: 0;">
-              <label class="form-label" for="prod-name">Tên sản phẩm <span class="required">*</span></label>
-              <input
-                type="text"
-                id="prod-name"
-                class="form-control"
-                placeholder="VD: Thập cẩm gà quay, Bó hoa hồng phấn, Son lì Đỏ Mận..."
-                value="${existing ? escapeHtml(existing.name) : ''}"
-                required
-              />
-              <div class="form-error" id="err-prod-name"></div>
             </div>
 
             <!-- Nhóm hàng & Đơn vị -->
@@ -455,23 +471,8 @@ export class ProductsPage {
               </div>
             </div>
 
-            <!-- Giá bán & Giá vốn -->
+            <!-- Giá vốn & Trạng thái hiển thị -->
             <div class="form-grid-2">
-              <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" for="prod-price">Giá bán (VNĐ) <span class="required">*</span></label>
-                <input
-                  type="number"
-                  id="prod-price"
-                  class="form-control"
-                  placeholder="VD: 85000"
-                  value="${existing ? existing.unitPrice : ''}"
-                  min="0"
-                  step="1000"
-                  required
-                />
-                <div class="form-error" id="err-prod-price"></div>
-              </div>
-
               <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label" for="prod-cost">Giá vốn (VNĐ, tùy chọn)</label>
                 <input
@@ -484,10 +485,6 @@ export class ProductsPage {
                   step="1000"
                 />
               </div>
-            </div>
-
-            <!-- Trạng thái hiển thị & Mô tả -->
-            <div class="form-grid-2">
               <div class="form-group" style="margin-bottom: 0;">
                 <label class="form-label" for="prod-visible">Hiển thị trên màn hình Tạo đơn</label>
                 <select id="prod-visible" class="form-control">
@@ -495,17 +492,17 @@ export class ProductsPage {
                   <option value="false" ${existing && existing.isVisible === false ? 'selected' : ''}>Tạm ẩn</option>
                 </select>
               </div>
+            </div>
 
-              <div class="form-group" style="margin-bottom: 0;">
-                <label class="form-label" for="prod-desc">Mô tả ngắn (tùy chọn)</label>
-                <input
-                  type="text"
-                  id="prod-desc"
-                  class="form-control"
-                  placeholder="VD: Ít ngọt, màu đỏ mận, 15 cành..."
-                  value="${existing?.description ? escapeHtml(existing.description) : ''}"
-                />
-              </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label" for="prod-desc">Mô tả ngắn (tùy chọn)</label>
+              <input
+                type="text"
+                id="prod-desc"
+                class="form-control"
+                placeholder="VD: Ít ngọt, màu đỏ mận, 15 cành..."
+                value="${existing?.description ? escapeHtml(existing.description) : ''}"
+              />
             </div>
 
             <!-- Optional specialty details (mooncake weight & eggCount) -->
@@ -604,17 +601,47 @@ export class ProductsPage {
     const fileInput = overlay.querySelector('#prod-file-input') as HTMLInputElement;
     const previewEl = overlay.querySelector('#prod-img-preview') as HTMLImageElement;
     const previewWrap = overlay.querySelector('#prod-img-preview-wrap') as HTMLElement;
-    const clearImgBtn = overlay.querySelector('#btn-clear-prod-img') as HTMLButtonElement | null;
+    const clearImgBtn = overlay.querySelector('#btn-clear-prod-img') as HTMLButtonElement;
+    const submitButton = overlay.querySelector('#modal-product-submit') as HTMLButtonElement;
+    let imageVersion = 0;
+
+    const updateImagePreview = () => {
+      previewEl.src = previewPhotoUrl ?? PRODUCT_IMAGE_PRESETS[selectedImagePreset].url;
+      clearImgBtn.hidden = !selectedImageRef;
+    };
+
+    const showPresetOnError = () => {
+      if (!previewPhotoUrl) return;
+      previewPhotoUrl = undefined;
+      updateImagePreview();
+    };
+    previewEl.addEventListener('error', showPresetOnError);
+    if (previewEl.complete && previewEl.naturalWidth === 0) showPresetOnError();
+
+    overlay.querySelectorAll<HTMLInputElement>('input[name="product-image-preset"]').forEach((input) => {
+      input.addEventListener('change', () => {
+        if (!isProductImagePreset(input.value)) return;
+        selectedImagePreset = input.value;
+        updateImagePreview();
+      });
+    });
 
     const handleFile = async (file: File) => {
+      const version = ++imageVersion;
+      submitButton.disabled = true;
       try {
         const optimized = await imageService.optimizeAndConvertFile(file, 600);
+        if (version !== imageVersion || !overlay.isConnected) return;
         selectedImageRef = optimized;
-        if (previewEl) previewEl.src = optimized;
-        if (clearImgBtn) clearImgBtn.style.display = 'inline-flex';
+        previewPhotoUrl = optimized;
+        updateImagePreview();
         toast.show('Thành công', 'Đã tải ảnh sản phẩm.', 'success');
       } catch (err) {
-        toast.show('Lỗi', String(err instanceof Error ? err.message : err), 'error');
+        if (version === imageVersion && overlay.isConnected) {
+          toast.show('Lỗi', String(err instanceof Error ? err.message : err), 'error');
+        }
+      } finally {
+        if (version === imageVersion) submitButton.disabled = false;
       }
     };
 
@@ -622,6 +649,7 @@ export class ProductsPage {
     previewWrap?.addEventListener('click', () => fileInput.click());
     fileInput?.addEventListener('change', () => {
       const file = fileInput.files?.[0];
+      fileInput.value = '';
       if (file) handleFile(file);
     });
 
@@ -639,15 +667,18 @@ export class ProductsPage {
       if (file && file.type.startsWith('image/')) handleFile(file);
     });
 
-    clearImgBtn?.addEventListener('click', () => {
+    clearImgBtn.addEventListener('click', () => {
+      imageVersion++;
       selectedImageRef = undefined;
-      if (previewEl) previewEl.src = DEFAULT_PRODUCT_PLACEHOLDER;
-      clearImgBtn.style.display = 'none';
+      previewPhotoUrl = undefined;
+      submitButton.disabled = false;
+      updateImagePreview();
     });
 
     const form = overlay.querySelector('#product-form') as HTMLFormElement;
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
+      if (submitButton.disabled) return;
 
       const nameInput = form.querySelector('#prod-name') as HTMLInputElement;
       const weightInput = form.querySelector('#prod-weight') as HTMLInputElement;
@@ -700,6 +731,7 @@ export class ProductsPage {
             unitPrice,
             costPrice: costPriceVal,
             imageUrl: selectedImageRef,
+            imagePreset: selectedImagePreset,
             isVisible: visibleInput.value === 'true',
             description: descInput.value.trim() || undefined,
           });
@@ -715,6 +747,7 @@ export class ProductsPage {
             unitPrice,
             costPrice: costPriceVal,
             imageUrl: selectedImageRef,
+            imagePreset: selectedImagePreset,
             isVisible: visibleInput.value === 'true',
             description: descInput.value.trim() || undefined,
           });

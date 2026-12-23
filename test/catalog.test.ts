@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   normalizeProduct,
   getProductCategoryLabel,
+  getProductImagePreset,
   getProductUnitLabel,
   formatProductSpecialtyMeta,
   UNCATEGORIZED_LABEL,
@@ -30,6 +31,49 @@ if (typeof (globalThis as any).localStorage === 'undefined') {
 }
 
 describe('Multi-Category Catalog & Backward Compatibility (Product model)', () => {
+  test('chooses a suitable preset for older products and honors an explicit Other choice', () => {
+    assert.equal(getProductImagePreset({ type: 'baked' }), 'cake');
+    assert.equal(getProductImagePreset({ category: 'Son lì' }), 'lipstick');
+    assert.equal(getProductImagePreset({ category: 'Hoa tươi' }), 'flower');
+    assert.equal(getProductImagePreset({ category: 'Phụ kiện' }), 'other');
+    assert.equal(getProductImagePreset({ category: 'Hoa', imagePreset: 'other' }), 'other');
+
+    const invalid = normalizeProduct({ name: 'Hoa', category: 'Hoa', imagePreset: 'toString' });
+    assert.equal(invalid.imagePreset, undefined);
+    assert.equal(getProductImagePreset(invalid), 'flower');
+  });
+
+  test('persists the chosen preset independently of adding or removing a product photo', async () => {
+    const { productService } = await import('../src/services/productService.ts');
+    const photo = 'data:image/png;base64,dGVzdA==';
+    const product = await productService.addProduct({
+      name: 'Sản phẩm thử ảnh',
+      unitPrice: 25000,
+      category: 'Hoa',
+      imagePreset: 'other',
+      imageUrl: photo,
+    });
+
+    try {
+      await productService.init();
+      const saved = await productService.getProductById(product.id);
+      assert.equal(saved?.category, 'Hoa');
+      assert.equal(saved?.imagePreset, 'other');
+      assert.equal(saved?.imageUrl, photo);
+
+      await productService.updateProduct(product.id, { imagePreset: 'cake' });
+      assert.equal((await productService.getProductById(product.id))?.imageUrl, photo);
+
+      await productService.updateProduct(product.id, { imageUrl: undefined });
+      await productService.init();
+      const withoutPhoto = await productService.getProductById(product.id);
+      assert.equal(withoutPhoto?.imagePreset, 'cake');
+      assert.equal(withoutPhoto?.imageUrl, undefined);
+    } finally {
+      await productService.deleteProduct(product.id);
+    }
+  });
+
   test('legacy mooncake products without category or unit remain readable and keep specialty attributes', () => {
     const legacyBaked = normalizeProduct({
       id: 'BTT-01',
