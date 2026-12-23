@@ -1,6 +1,8 @@
 import { isTauriEnvironment, storageService } from './storageService.ts';
 
-export const DEFAULT_PRODUCT_PLACEHOLDER = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 24 24" fill="none" stroke="%23b45309" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="background:%23fef3c7;border-radius:12px;"><path d="M12 2a9 9 0 0 0-9 9c0 3.87 2.45 7.17 5.9 8.44L9 22h6l.1-2.56A9.002 9.002 0 0 0 21 11a9 9 0 0 0-9-9z"/><circle cx="12" cy="11" r="3"/><line x1="12" y1="5" x2="12" y2="8"/><line x1="12" y1="14" x2="12" y2="17"/><line x1="6" y1="11" x2="9" y2="11"/><line x1="15" y1="11" x2="18" y2="11"/></svg>`;
+const PLACEHOLDER_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="240" height="180" viewBox="0 0 240 180" fill="none"><rect width="240" height="180" fill="#F4EFE7"/><rect x="86" y="60" width="68" height="60" rx="10" stroke="#C5B9AB" stroke-width="2" fill="#FAF7F2"/><path d="M104 60V54C104 45.1634 111.163 38 120 38C128.837 38 136 45.1634 136 54V60" stroke="#C5B9AB" stroke-width="2" stroke-linecap="round"/><circle cx="111" cy="79" r="3" fill="#C5B9AB"/><circle cx="129" cy="79" r="3" fill="#C5B9AB"/><path d="M108 94C111.5 98 115.5 100 120 100C124.5 100 128.5 98 132 94" stroke="#C5B9AB" stroke-width="2" stroke-linecap="round"/></svg>`;
+
+export const DEFAULT_PRODUCT_PLACEHOLDER = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(PLACEHOLDER_SVG)}`;
 
 class ImageService {
   /**

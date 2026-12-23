@@ -9,7 +9,7 @@ export interface AppConfig {
 
 export const DEFAULT_CONFIG: AppConfig = {
   dataPath: './data',
-  shopName: 'MunKek - Tiệm Bánh Trung Thu',
+  shopName: 'MunKek',
   lastOpened: new Date().toISOString(),
   autoBackup: true,
   isConfigured: false,

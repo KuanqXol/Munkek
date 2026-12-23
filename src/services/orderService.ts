@@ -91,11 +91,18 @@ class OrderService {
 
     const items: OrderItem[] = input.items.map((it) => {
       const qty = Math.max(1, Number(it.quantity) || 1);
-      const uPrice = Math.max(0, Number(it.unitPrice) || 0);
+      const uPrice = Math.max(
+        0,
+        Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0
+      );
       return {
         productId: it.productId,
         productName: it.productName.trim(),
+        productCategory: it.productCategory ? it.productCategory.trim() : undefined,
+        unit: it.unit ? it.unit.trim() : undefined,
         unitPrice: uPrice,
+        originalPrice: it.originalPrice !== undefined ? Math.max(0, Number(it.originalPrice)) : uPrice,
+        customPrice: it.customPrice !== undefined ? Math.max(0, Number(it.customPrice)) : undefined,
         quantity: qty,
         lineTotal: qty * uPrice,
         costPrice: it.costPrice !== undefined ? Math.max(0, Number(it.costPrice)) : undefined,
@@ -175,11 +182,18 @@ class OrderService {
     const existing = this.orders[index];
     const items = (input.items || existing.items).map((it) => {
       const qty = Math.max(1, Number(it.quantity) || 1);
-      const uPrice = Math.max(0, Number(it.unitPrice) || 0);
+      const uPrice = Math.max(
+        0,
+        Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0
+      );
       return {
         productId: it.productId,
         productName: it.productName.trim(),
+        productCategory: it.productCategory ? it.productCategory.trim() : undefined,
+        unit: it.unit ? it.unit.trim() : undefined,
         unitPrice: uPrice,
+        originalPrice: it.originalPrice !== undefined ? Math.max(0, Number(it.originalPrice)) : uPrice,
+        customPrice: it.customPrice !== undefined ? Math.max(0, Number(it.customPrice)) : undefined,
         quantity: qty,
         lineTotal: qty * uPrice,
         costPrice: it.costPrice !== undefined ? Math.max(0, Number(it.costPrice)) : undefined,

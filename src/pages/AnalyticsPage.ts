@@ -62,13 +62,12 @@ export class AnalyticsPage {
         <header class="analytics-header">
           <div>
             <div style="display: flex; align-items: center; gap: 8px;">
-              <span style="font-size: 24px;">📊</span>
               <h2 class="analytics-main-title" style="margin: 0;">
-                Báo cáo Kinh doanh & Sản xuất
+                Thống kê Bán hàng
               </h2>
             </div>
             <p class="analytics-subtitle">
-              Theo dõi doanh thu thực, dòng tiền cọc - nợ, số lượng bánh cần làm và khách VIP
+              Theo dõi số đơn, giá trị đơn đã ghi và số lượng theo sản phẩm hoặc nhóm hàng
             </p>
           </div>
 
@@ -117,10 +116,10 @@ export class AnalyticsPage {
 
         <!-- Period Info Banner -->
         <div class="analytics-period-badge">
-          <span>📅 Kỳ báo cáo: <strong>${escapeHtml(this.report.periodLabel)}</strong></span>
-          <span>• Đơn ghi nhận: <strong>${o.totalOrders}</strong> đơn</span>
-          <span>• Tổng bánh chốt: <strong>${o.totalItemsSold}</strong> chiếc</span>
-          ${o.ordersToday > 0 ? `<span style="color: #15803d; font-weight: 700;">• Hôm nay có ${o.ordersToday} đơn</span>` : ''}
+          <span>Kỳ báo cáo: <strong>${escapeHtml(this.report.periodLabel)}</strong></span>
+          <span>• Số đơn đã ghi: <strong>${o.totalOrders}</strong> đơn</span>
+          <span>• Sản lượng: <strong>${escapeHtml(this.formatUnitSummary(o.quantityByUnit, o.totalItemsSold))}</strong></span>
+          ${o.ordersToday > 0 ? `<span style="color: var(--success); font-weight: 700;">• Hôm nay có ${o.ordersToday} đơn</span>` : ''}
         </div>
 
         <!-- ====================================================
@@ -175,17 +174,17 @@ export class AnalyticsPage {
             </div>
           </div>
 
-          <!-- Card 4: Tổng số bánh đã bán -->
-          <div class="hero-kpi-card" style="border-left: 4px solid var(--accent);">
+          <!-- Card 4: Tổng số lượng đã bán theo đơn vị -->
+          <div class="hero-kpi-card" style="border-left: 4px solid var(--primary);">
             <div class="hero-kpi-header">
-              <span class="hero-kpi-title">TỔNG BÁNH ĐÃ BÁN</span>
-              <span class="hero-kpi-badge">🥮 Bánh & Hộp</span>
+              <span class="hero-kpi-title">SỐ LƯỢNG ĐÃ BÁN</span>
+              <span class="hero-kpi-badge">Theo đơn vị</span>
             </div>
-            <div class="hero-kpi-amount" style="color: var(--accent);">
-              ${o.totalItemsSold} <span style="font-size: 15px; font-weight: 600; color: var(--text-muted);">chiếc</span>
+            <div class="hero-kpi-amount" style="color: var(--primary); font-size: 22px;">
+              ${escapeHtml(this.formatUnitSummary(o.quantityByUnit, o.totalItemsSold))}
             </div>
             <div class="hero-kpi-footer">
-              <span>Từ <strong>${o.totalOrders}</strong> đơn • TB <strong>${o.avgItemsPerOrder}</strong> bánh/đơn</span>
+              <span>Từ <strong>${o.totalOrders}</strong> đơn • TB <strong>${o.avgItemsPerOrder}</strong> món/đơn</span>
             </div>
           </div>
         </div>
@@ -215,25 +214,39 @@ export class AnalyticsPage {
              ==================================================== -->
         <div class="analytics-dashboard-cols" style="margin-top: 24px;">
 
-          <!-- CỘT TRÁI: BẢNG KÊ CHI TIẾT SỐ LƯỢNG BÁNH ĐÃ BÁN -->
-          <div class="card analytics-panel">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title">🥮 Bảng Kê Chi Tiết Bánh Đã Bán</h3>
-                <p class="panel-subtitle">Số lượng từng vị bánh để chuẩn bị nguyên liệu và nướng bánh</p>
+          <!-- CỘT TRÁI: BẢNG KÊ SẢN PHẨM & NHÓM HÀNG ĐÃ BÁN -->
+          <div style="display: flex; flex-direction: column; gap: 20px;">
+            <div class="card analytics-panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Thống kê theo Sản phẩm</h3>
+                  <p class="panel-subtitle">Số lượng và doanh số bán ra theo từng sản phẩm và đơn vị</p>
+                </div>
+                <div style="display: flex; gap: 4px;">
+                  <button class="btn btn-secondary btn-sm ${!this.showAllProducts ? 'active' : ''}" id="btn-toggle-top-prods" type="button" style="font-size: 11px; padding: 3px 10px;">
+                    Top 5
+                  </button>
+                  <button class="btn btn-secondary btn-sm ${this.showAllProducts ? 'active' : ''}" id="btn-toggle-all-prods" type="button" style="font-size: 11px; padding: 3px 10px;">
+                    Tất cả (${p.bestSellersByQty.length})
+                  </button>
+                </div>
               </div>
-              <div style="display: flex; gap: 4px;">
-                <button class="btn btn-secondary btn-sm ${!this.showAllProducts ? 'active' : ''}" id="btn-toggle-top-prods" style="font-size: 11px; padding: 3px 10px;">
-                  Top 5 vị
-                </button>
-                <button class="btn btn-secondary btn-sm ${this.showAllProducts ? 'active' : ''}" id="btn-toggle-all-prods" style="font-size: 11px; padding: 3px 10px;">
-                  Tất cả (${p.bestSellersByQty.length})
-                </button>
+
+              <div class="panel-body">
+                ${this.renderProductBreakdown(p.bestSellersByQty, o.totalItemsSold)}
               </div>
             </div>
 
-            <div class="panel-body">
-              ${this.renderProductBreakdown(p.bestSellersByQty, o.totalItemsSold)}
+            <div class="card analytics-panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Thống kê theo Nhóm hàng</h3>
+                  <p class="panel-subtitle">Gom số lượng theo đơn vị và giá trị bán của từng nhóm hàng</p>
+                </div>
+              </div>
+              <div class="panel-body">
+                ${this.renderCategoryBreakdown(p.byCategory)}
+              </div>
             </div>
           </div>
 
@@ -325,19 +338,79 @@ export class AnalyticsPage {
   // RENDER HELPERS
   // ========================================================
 
+  private formatUnitSummary(
+    quantityByUnit: Array<{ unit: string; quantity: number }>,
+    totalFallback: number
+  ): string {
+    if (!quantityByUnit || quantityByUnit.length === 0) {
+      return `${totalFallback} món`;
+    }
+    return quantityByUnit.map((u) => `${u.quantity} ${u.unit}`).join(', ');
+  }
+
+  private renderCategoryBreakdown(
+    categories: Array<{
+      category: string;
+      orderCount: number;
+      totalQuantity: number;
+      quantityByUnit: Array<{ unit: string; quantity: number }>;
+      revenue: number;
+      percent: number;
+    }>
+  ): string {
+    if (!categories || categories.length === 0) {
+      return `
+        <div style="padding: 24px 16px; text-align: center; color: var(--text-muted); font-size: 13px;">
+          Chưa có dữ liệu nhóm hàng trong kỳ này.
+        </div>
+      `;
+    }
+
+    const maxRev = Math.max(1, categories[0]?.revenue || 1);
+
+    return `
+      <div style="display: flex; flex-direction: column; gap: 10px;">
+        ${categories
+          .map((cat) => {
+            const widthPct = Math.round((cat.revenue / maxRev) * 100);
+            const unitSummary = this.formatUnitSummary(cat.quantityByUnit, cat.totalQuantity);
+            return `
+              <div class="bestseller-item-card">
+                <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px;">
+                  <div style="min-width: 0;">
+                    <div style="font-weight: 700; color: var(--text-primary); font-size: 14px;">${escapeHtml(cat.category)}</div>
+                    <div style="font-size: 12px; color: var(--text-muted);">
+                      ${escapeHtml(unitSummary)} • ${cat.orderCount} đơn
+                    </div>
+                  </div>
+                  <div style="text-align: right; flex-shrink: 0;">
+                    <div style="font-weight: 800; color: var(--primary); font-size: 14px;">${formatCurrency(cat.revenue)}</div>
+                    <div style="font-size: 11px; color: var(--text-muted);">${cat.percent}% doanh số</div>
+                  </div>
+                </div>
+                <div class="meter-bar-track">
+                  <div class="meter-bar-fill" style="width: ${widthPct}%;"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  }
+
   /**
-   * Render list of cakes sold with quantity, % of total, and revenue
+   * Render list of products sold with quantity, unit, % of total, and revenue
    */
   private renderProductBreakdown(
-    items: Array<{ productName: string; quantity: number; revenue: number; percent: number }>,
+    items: Array<{ productName: string; category?: string; unit?: string; quantity: number; revenue: number; percent: number }>,
     totalSold: number
   ): string {
     if (!items || items.length === 0) {
       return `
         <div style="padding: 32px 16px; text-align: center; color: var(--text-muted); font-size: 13px;">
-          <div style="font-size: 32px; margin-bottom: 8px;">🥮</div>
           <p style="font-weight: 600; color: var(--text-primary);">Chưa có đơn hàng nào trong khoảng thời gian này</p>
-          <p style="margin-top: 4px;">Hãy tạo đơn bánh mới để xem thống kê sản xuất tại đây.</p>
+          <p style="margin-top: 4px;">Hãy tạo đơn hàng mới để xem thống kê tại đây.</p>
         </div>
       `;
     }
@@ -352,11 +425,9 @@ export class AnalyticsPage {
             const rank = index + 1;
             const percentOfTop = Math.round((prod.quantity / maxQty) * 100);
             const percentOfAll = totalSold > 0 ? Math.round((prod.quantity / totalSold) * 100) : 0;
+            const unitText = prod.unit || 'món';
 
-            let rankBadge = `<span class="rank-badge rank-other">#${rank}</span>`;
-            if (rank === 1) rankBadge = `<span class="rank-badge rank-1" title="Vị bánh đắt hàng nhất">🥇 1</span>`;
-            else if (rank === 2) rankBadge = `<span class="rank-badge rank-2">🥈 2</span>`;
-            else if (rank === 3) rankBadge = `<span class="rank-badge rank-3">🥉 3</span>`;
+            const rankBadge = `<span class="rank-badge ${rank <= 3 ? `rank-${rank}` : 'rank-other'}">#${rank}</span>`;
 
             return `
               <div class="bestseller-item-card">
@@ -366,16 +437,16 @@ export class AnalyticsPage {
                     <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
                       ${escapeHtml(prod.productName)}
                     </div>
+                    ${prod.category ? `<div style="font-size: 11px; color: var(--text-muted); font-weight: 500;">${escapeHtml(prod.category)}</div>` : ''}
                   </div>
                   <div style="text-align: right; flex-shrink: 0;">
                     <span style="font-weight: 900; color: var(--primary); font-size: 15px;">${prod.quantity}</span>
-                    <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;"> chiếc</span>
-                    <span style="font-size: 11px; color: #15803d; font-weight: 700; margin-left: 4px;">(${percentOfAll}%)</span>
+                    <span style="font-size: 12px; color: var(--text-muted); font-weight: 600;"> ${escapeHtml(unitText)}</span>
+                    <span style="font-size: 11px; color: var(--success); font-weight: 700; margin-left: 4px;">(${percentOfAll}%)</span>
                     <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">${formatCurrency(prod.revenue)}</div>
                   </div>
                 </div>
 
-                <!-- Visual Meter Bar -->
                 <div class="meter-bar-track">
                   <div class="meter-bar-fill ${rank === 1 ? 'gold-gradient' : ''}" style="width: ${percentOfTop}%;"></div>
                 </div>
@@ -387,8 +458,8 @@ export class AnalyticsPage {
         ${
           !this.showAllProducts && items.length > 5
             ? `
-          <button class="btn btn-secondary btn-sm" id="btn-show-more-prods" style="margin-top: 6px; width: 100%; font-size: 12px;">
-            Xem thêm ${items.length - 5} vị bánh khác ➔
+          <button class="btn btn-secondary btn-sm" id="btn-show-more-prods" type="button" style="margin-top: 6px; width: 100%; font-size: 12px;">
+            Xem thêm ${items.length - 5} sản phẩm khác
           </button>
         `
             : ''

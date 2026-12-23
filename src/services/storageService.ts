@@ -1,5 +1,5 @@
 import { type AppConfig, DEFAULT_CONFIG } from '../models/Config.ts';
-import type { Product } from '../models/Product.ts';
+import { type Product, normalizeProduct } from '../models/Product.ts';
 import { type Order, type OrdersDocument, CURRENT_SCHEMA_VERSION, normalizeOrder } from '../models/Order.ts';
 import { DEFAULT_SEED_CUSTOMERS } from '../models/Customer.ts';
 
@@ -94,13 +94,37 @@ const DEFAULT_SEED_PRODUCTS: Product[] = [
   {
     id: 'BOX-01',
     name: 'Hộp quà 4 bánh Cao Cấp MunKek',
+    category: 'Vỏ hộp / Túi quà',
+    unit: 'hộp',
     type: 'box',
     eggCount: 0,
     weight: 0,
     unitPrice: 60000,
     costPrice: 35000,
     isAvailable: true,
-    description: 'Hộp cứng sang trọng in họa tiết trăng rằm, kèm dao cắt và túi xách lịch sự biếu tặng.',
+    description: 'Hộp cứng sang trọng kèm dao cắt và túi xách lịch sự biếu tặng.',
+  },
+  {
+    id: 'HOA-01',
+    name: 'Bó hoa hồng phấn giấy lụa',
+    category: 'Hoa',
+    unit: 'bó',
+    type: 'other',
+    unitPrice: 280000,
+    costPrice: 150000,
+    isAvailable: true,
+    description: 'Bó 15 cành hồng phấn phối lá bạc và giấy gói lụa kem.',
+  },
+  {
+    id: 'SON-01',
+    name: 'Son lì Đỏ Mận Velvet',
+    category: 'Son',
+    unit: 'thỏi',
+    type: 'other',
+    unitPrice: 320000,
+    costPrice: 190000,
+    isAvailable: true,
+    description: 'Chất son mịn lì lâu trôi, tông đỏ mận tôn da.',
   },
 ];
 
@@ -413,7 +437,9 @@ class StorageService {
         if (raw && raw.trim()) {
           try {
             const parsed = JSON.parse(raw);
-            if (Array.isArray(parsed)) return parsed;
+            if (Array.isArray(parsed)) {
+              return parsed.map((p, idx) => normalizeProduct(p as Record<string, unknown>, idx));
+            }
           } catch (err) {
             console.error('Corrupted products.json, preserving file:', err);
             throw new Error(`File ${PRODUCTS_FILE_NAME} bị lỗi cấu trúc dữ liệu. Hệ thống không ghi đè để bảo vệ dữ liệu.`);
@@ -428,7 +454,9 @@ class StorageService {
     if (stored) {
       try {
         const parsed = JSON.parse(stored);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed.map((p, idx) => normalizeProduct(p as Record<string, unknown>, idx));
+        }
       } catch {}
     }
 
@@ -440,7 +468,7 @@ class StorageService {
           const seed = JSON.parse(text);
           if (Array.isArray(seed) && seed.length > 0) {
             localStorage.setItem(LOCAL_STORAGE_PRODUCTS_KEY, JSON.stringify(seed));
-            return seed;
+            return seed.map((p: Record<string, unknown>, idx: number) => normalizeProduct(p, idx));
           }
         }
       }

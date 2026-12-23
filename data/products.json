@@ -86,5 +86,27 @@
     "costPrice": 35000,
     "isAvailable": true,
     "description": "Hộp cứng sang trọng in họa tiết trăng rằm, kèm dao cắt và túi xách lịch sự biếu tặng."
+  },
+  {
+    "id": "HOA-01",
+    "name": "Bó hoa hồng phấn giấy lụa",
+    "category": "Hoa",
+    "unit": "bó",
+    "type": "other",
+    "unitPrice": 280000,
+    "costPrice": 150000,
+    "isAvailable": true,
+    "description": "Bó 15 cành hồng phấn phối lá bạc và giấy gói lụa kem."
+  },
+  {
+    "id": "SON-01",
+    "name": "Son lì Đỏ Mận Velvet",
+    "category": "Son",
+    "unit": "thỏi",
+    "type": "other",
+    "unitPrice": 320000,
+    "costPrice": 190000,
+    "isAvailable": true,
+    "description": "Chất son mịn lì lâu trôi, tông đỏ mận tôn da."
   }
 ]

@@ -1,5 +1,9 @@
 import { type Order, ORDER_STATUS_LABELS, DISCOUNT_TYPE_LABELS, normalizeOrder } from '../models/Order.ts';
-import { type Product, PRODUCT_TYPE_LABELS } from '../models/Product.ts';
+import {
+  type Product,
+  getProductCategoryLabel,
+  getProductUnitLabel,
+} from '../models/Product.ts';
 import { orderService } from './orderService.ts';
 import { productService } from './productService.ts';
 import { isTauriEnvironment, storageService } from './storageService.ts';
@@ -40,7 +44,7 @@ class BackupService {
       'Tên khách hàng',
       'Số điện thoại',
       'Địa chỉ giao',
-      'Chi tiết bánh đã đặt',
+      'Chi tiết sản phẩm',
       'Tổng số lượng',
       'Tạm tính (VNĐ)',
       'Hình thức giảm giá',
@@ -49,11 +53,11 @@ class BackupService {
       'Tổng thanh toán (VNĐ)',
       'Tiền cọc (VNĐ)',
       'Còn lại phải thu (VNĐ)',
-      'Ngày nhận đơn',
+      'Ngày bán',
       'Ngày hẹn giao',
       'Trạng thái',
       'Ghi chú',
-      'Ngày tạo đơn',
+      'Ngày tạo bản ghi',
     ];
 
     const rows = orders.map((order) => {
@@ -61,7 +65,12 @@ class BackupService {
       const totalQty = order.quantity || items.reduce((sum, it) => sum + (it.quantity || 1), 0);
       const itemsDetail =
         items.length > 0
-          ? items.map((it) => `${it.quantity}x ${it.productName}`).join('; ')
+          ? items
+              .map((it) => {
+                const unitPart = it.unit ? ` ${it.unit}` : '';
+                return `${it.quantity}${unitPart} ${it.productName}`;
+              })
+              .join('; ')
           : order.productName;
       const statusText = order.status ? (ORDER_STATUS_LABELS[order.status] || order.status) : 'Hoàn tất';
       const discountTypeText = order.discountType ? DISCOUNT_TYPE_LABELS[order.discountType] || order.discountType : 'Không';
@@ -159,31 +168,34 @@ class BackupService {
    */
   public generateProductsCsvContent(products: Product[]): string {
     const headers = [
-      'Mã bánh',
-      'Tên bánh / Sản phẩm',
-      'Phân loại',
-      'Số trứng',
-      'Trọng lượng (g)',
+      'Mã sản phẩm',
+      'Tên sản phẩm',
+      'Nhóm hàng',
+      'Đơn vị',
       'Đơn giá bán (VNĐ)',
       'Giá vốn (VNĐ)',
-      'Trạng thái',
-      'Mô tả vị bánh',
+      'Trọng lượng (g)',
+      'Số trứng',
+      'Hiển thị',
+      'Mô tả',
     ];
 
     const rows = products.map((p) => {
-      const typeText = (p.type && PRODUCT_TYPE_LABELS[p.type]) ? PRODUCT_TYPE_LABELS[p.type] : p.type || 'Bánh nướng';
-      const eggText = p.eggCount !== undefined && p.eggCount > 0 ? `${p.eggCount} trứng` : 'Không trứng (Chay)';
+      const categoryText = getProductCategoryLabel(p);
+      const unitText = getProductUnitLabel(p, '-');
+      const eggText = p.eggCount !== undefined && p.eggCount > 0 ? `${p.eggCount} trứng` : '-';
       const weightText = p.weight !== undefined && p.weight > 0 ? `${p.weight}g` : '-';
-      const statusText = p.isAvailable ? 'Đang nhận làm' : 'Tạm hết nhân';
+      const statusText = p.isVisible === false ? 'Đang ẩn' : 'Đang hiển thị';
 
       return [
         this.escapeCsvCell(p.id),
         this.escapeCsvCell(p.name),
-        this.escapeCsvCell(typeText),
-        this.escapeCsvCell(eggText),
-        this.escapeCsvCell(weightText),
+        this.escapeCsvCell(categoryText),
+        this.escapeCsvCell(unitText),
         p.unitPrice,
         p.costPrice || 0,
+        this.escapeCsvCell(weightText),
+        this.escapeCsvCell(eggText),
         this.escapeCsvCell(statusText),
         this.escapeCsvCell(p.description || ''),
       ].join(',');

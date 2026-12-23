@@ -5,6 +5,8 @@ export type OrderStatus = 'pending' | 'preparing' | 'completed' | 'cancelled';
 export interface OrderItem {
   productId?: string;
   productName: string;
+  productCategory?: string; // Nhóm hàng snapshot tại thời điểm bán
+  unit?: string; // Đơn vị snapshot tại thời điểm bán (cái, hộp, bó, thỏi...)
   unitPrice: number; // Đơn giá snapshot tại thời điểm bán
   quantity: number;
   lineTotal: number; // quantity * unitPrice
@@ -158,15 +160,23 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
   let items: OrderItem[] = [];
   if (Array.isArray(raw.items) && raw.items.length > 0) {
     items = raw.items.map((it: Record<string, unknown>) => {
-      const pName = String(it.productName || 'Bánh Trung Thu').trim();
+      const pName = String(it.productName || 'Sản phẩm').trim();
       const uPrice = Math.max(0, Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0);
       const qty = Math.max(1, Number(it.quantity) || 1);
       const lineTotal = Math.max(0, Number(it.lineTotal ?? qty * uPrice) || 0);
       const costPrice = it.costPrice !== undefined ? Math.max(0, Number(it.costPrice)) : undefined;
+      const productCategory =
+        typeof it.productCategory === 'string' && it.productCategory.trim()
+          ? it.productCategory.trim()
+          : undefined;
+      const unit = typeof it.unit === 'string' && it.unit.trim() ? it.unit.trim() : undefined;
 
       return {
+        ...it,
         productId: it.productId ? String(it.productId) : undefined,
         productName: pName,
+        productCategory,
+        unit,
         unitPrice: uPrice,
         quantity: qty,
         lineTotal,

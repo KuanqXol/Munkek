@@ -2,7 +2,12 @@ import { productService } from '../services/productService.ts';
 import { orderService } from '../services/orderService.ts';
 import { customerService } from '../services/customerService.ts';
 import { imageService, DEFAULT_PRODUCT_PLACEHOLDER } from '../services/imageService.ts';
-import type { Product } from '../models/Product.ts';
+import {
+  type Product,
+  formatProductSpecialtyMeta,
+  getProductCategoryLabel,
+  getProductUnitLabel,
+} from '../models/Product.ts';
 import type { OrderItem, DiscountType } from '../models/Order.ts';
 import type { Customer } from '../models/Customer.ts';
 import { formatCurrency, escapeHtml, removeVietnameseTones } from '../utils/formatters.ts';
@@ -37,6 +42,7 @@ export class MainPosPage {
   // UI state
   private isSubmitting = false;
   private showCustomerDetails = false;
+  private boundOutsideClick?: (e: MouseEvent) => void;
 
   constructor(
     container: HTMLElement,
@@ -93,19 +99,16 @@ export class MainPosPage {
                   type="text"
                   id="pos-search-input"
                   class="form-control"
-                  placeholder="Tìm bánh theo tên, vị nhân, mã số (gõ không dấu)..."
+                  placeholder="Tìm sản phẩm theo tên, nhóm hàng, mã số (gõ không dấu)..."
                   value="${escapeHtml(this.searchQuery)}"
                   autocomplete="off"
                 />
                 ${
                   this.searchQuery
-                    ? `<button class="btn-clear-search" id="pos-btn-clear-search" title="Xóa tìm kiếm">✕</button>`
+                    ? `<button class="btn-clear-search" id="pos-btn-clear-search" type="button" title="Xóa tìm kiếm">✕</button>`
                     : ''
                 }
               </div>
-              <button class="btn btn-secondary btn-sm" id="pos-view-history-btn" title="Xem danh sách đơn hàng đã tạo">
-                ${icons.orders} <span>Lịch sử đơn</span>
-              </button>
             </div>
 
             <!-- Category Pills -->
@@ -274,7 +277,7 @@ export class MainPosPage {
   private extractCategories(): Array<{ key: string; label: string; count: number }> {
     const map = new Map<string, number>();
     for (const p of this.products) {
-      const cat = p.category || (p.type === 'box' ? 'Vỏ hộp / Túi quà' : p.type === 'snowskin' ? 'Bánh dẻo' : 'Bánh nướng');
+      const cat = getProductCategoryLabel(p);
       map.set(cat, (map.get(cat) || 0) + 1);
     }
     return Array.from(map.entries()).map(([label, count]) => ({
@@ -293,13 +296,13 @@ export class MainPosPage {
     if (filtered.length === 0) {
       gridContainer.innerHTML = `
         <div class="empty-state card" style="grid-column: 1 / -1; margin: 40px auto; max-width: 450px;">
-          <div class="empty-state-icon">${icons.bakery}</div>
-          <div class="empty-state-title">Không tìm thấy bánh phù hợp</div>
+          <div class="empty-state-icon">${icons.cake}</div>
+          <div class="empty-state-title">Không tìm thấy sản phẩm phù hợp</div>
           <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 16px;">
-            Thử tìm kiếm với từ khóa khác hoặc chuyển sang danh mục "Tất cả".
+            Thử tìm kiếm với từ khóa khác hoặc chuyển sang nhóm "Tất cả".
           </p>
-          <button class="btn btn-secondary btn-sm" id="pos-empty-btn-reset">
-            Xem tất cả bánh
+          <button class="btn btn-secondary btn-sm" id="pos-empty-btn-reset" type="button">
+            Xem tất cả sản phẩm
           </button>
         </div>
       `;
@@ -316,24 +319,25 @@ export class MainPosPage {
         const qty = this.cart.get(p.id) || 0;
         const isSelected = qty > 0;
         const imgUrl = this.resolvedImages.get(p.id) || DEFAULT_PRODUCT_PLACEHOLDER;
+        const catLabel = getProductCategoryLabel(p);
+        const unitLabel = getProductUnitLabel(p);
+        const specialtyMeta = formatProductSpecialtyMeta(p);
 
         return `
           <div class="pos-product-card ${isSelected ? 'selected' : ''}" data-product-id="${escapeHtml(p.id)}">
             <div class="pos-card-img-wrap">
               <img src="${imgUrl}" alt="${escapeHtml(p.name)}" class="pos-card-img" loading="lazy" />
-              ${
-                p.category || p.type
-                  ? `<span class="pos-card-badge">${escapeHtml(p.category || (p.type === 'box' ? 'Hộp quà' : 'Bánh'))}</span>`
-                  : ''
-              }
+              <span class="pos-card-badge">${escapeHtml(catLabel)}</span>
             </div>
 
             <div class="pos-card-body">
               <h4 class="pos-card-title" title="${escapeHtml(p.name)}">${escapeHtml(p.name)}</h4>
               <div class="pos-card-meta">
-                ${p.weight ? `<span>${p.weight}g</span>` : ''}
+                ${specialtyMeta.length > 0 ? `<span>${escapeHtml(specialtyMeta.join(' • '))}</span>` : ''}
               </div>
-              <div class="pos-card-price">${formatCurrency(p.unitPrice)}</div>
+              <div class="pos-card-price">
+                <span>${formatCurrency(p.unitPrice)}</span>${unitLabel ? `<span class="pos-card-unit"> / ${escapeHtml(unitLabel)}</span>` : ''}
+              </div>
             </div>
 
             <div class="pos-card-stepper" onclick="event.stopPropagation();">
@@ -342,7 +346,7 @@ export class MainPosPage {
                 class="stepper-btn btn-dec"
                 data-id="${escapeHtml(p.id)}"
                 ${qty === 0 ? 'disabled' : ''}
-                aria-label="Giảm"
+                aria-label="Giảm số lượng ${escapeHtml(p.name)}"
               >
                 −
               </button>
@@ -351,7 +355,7 @@ export class MainPosPage {
                 type="button"
                 class="stepper-btn btn-inc"
                 data-id="${escapeHtml(p.id)}"
-                aria-label="Tăng"
+                aria-label="Tăng số lượng ${escapeHtml(p.name)}"
               >
                 +
               </button>
@@ -393,10 +397,7 @@ export class MainPosPage {
     let list = this.products;
 
     if (this.selectedCategory !== 'all') {
-      list = list.filter((p) => {
-        const cat = p.category || (p.type === 'box' ? 'Vỏ hộp / Túi quà' : p.type === 'snowskin' ? 'Bánh dẻo' : 'Bánh nướng');
-        return cat === this.selectedCategory;
-      });
+      list = list.filter((p) => getProductCategoryLabel(p) === this.selectedCategory);
     }
 
     if (this.searchQuery.trim()) {
@@ -404,7 +405,14 @@ export class MainPosPage {
       list = list.filter((p) => {
         const nameClean = removeVietnameseTones(p.name);
         const idClean = p.id.toLowerCase();
-        return nameClean.includes(clean) || idClean.includes(clean);
+        const catClean = removeVietnameseTones(getProductCategoryLabel(p));
+        const unitClean = removeVietnameseTones(getProductUnitLabel(p));
+        return (
+          nameClean.includes(clean) ||
+          idClean.includes(clean) ||
+          catClean.includes(clean) ||
+          unitClean.includes(clean)
+        );
       });
     }
 
@@ -489,7 +497,7 @@ export class MainPosPage {
     }
 
     if (badgeEl) {
-      badgeEl.textContent = `${totalCakes} bánh`;
+      badgeEl.textContent = `${totalCakes} món`;
     }
 
     // Render cart item rows
@@ -497,10 +505,10 @@ export class MainPosPage {
       if (items.length === 0) {
         cartItemsEl.innerHTML = `
           <div class="pos-cart-empty">
-            <div style="font-size: 28px; margin-bottom: 6px; opacity: 0.6;">🛒</div>
-            <div style="font-weight: 600; color: var(--text-secondary); margin-bottom: 4px;">Giỏ hàng trống</div>
-            <div style="font-size: 12px; color: var(--text-muted);">
-              Nhấn <strong>[+]</strong> trên thẻ bánh để thêm vào đơn
+            <div class="pos-cart-empty-icon">${icons.orders}</div>
+            <div style="font-weight: 700; color: var(--text-primary); margin-bottom: 4px;">Chưa chọn sản phẩm nào</div>
+            <div style="font-size: 12px; color: var(--text-muted); line-height: 1.5;">
+              Bấm vào thẻ sản phẩm hoặc nút <strong>+</strong> bên trái để thêm vào đơn
             </div>
           </div>
         `;
@@ -508,26 +516,30 @@ export class MainPosPage {
         cartItemsEl.innerHTML = items
           .map(({ product, quantity }) => {
             const lineTotal = product.unitPrice * quantity;
+            const unitLabel = getProductUnitLabel(product);
+            const pricePerUnit = unitLabel ? `${formatCurrency(product.unitPrice)} / ${escapeHtml(unitLabel)}` : formatCurrency(product.unitPrice);
             return `
               <div class="pos-cart-row" data-cart-id="${escapeHtml(product.id)}">
                 <div class="pos-cart-row-info">
                   <div class="pos-cart-row-name" title="${escapeHtml(product.name)}">${escapeHtml(product.name)}</div>
-                  <div class="pos-cart-row-price">${formatCurrency(product.unitPrice)}/c</div>
+                  <div class="pos-cart-row-price">${pricePerUnit}</div>
                 </div>
 
-                <div class="pos-cart-row-stepper">
-                  <button type="button" class="btn-cart-dec" data-id="${escapeHtml(product.id)}">−</button>
-                  <span class="cart-qty">${quantity}</span>
-                  <button type="button" class="btn-cart-inc" data-id="${escapeHtml(product.id)}">+</button>
-                </div>
+                <div class="pos-cart-row-controls">
+                  <div class="pos-cart-row-stepper">
+                    <button type="button" class="btn-cart-dec" data-id="${escapeHtml(product.id)}" aria-label="Giảm">−</button>
+                    <span class="cart-qty">${quantity}</span>
+                    <button type="button" class="btn-cart-inc" data-id="${escapeHtml(product.id)}" aria-label="Tăng">+</button>
+                  </div>
 
-                <div class="pos-cart-row-total">
-                  ${formatCurrency(lineTotal)}
-                </div>
+                  <div class="pos-cart-row-total">
+                    ${formatCurrency(lineTotal)}
+                  </div>
 
-                <button type="button" class="btn-cart-del" data-id="${escapeHtml(product.id)}" title="Xóa món này">
-                  ✕
-                </button>
+                  <button type="button" class="btn-cart-del" data-id="${escapeHtml(product.id)}" title="Xóa món này" aria-label="Xóa món này">
+                    ✕
+                  </button>
+                </div>
               </div>
             `;
           })
@@ -790,12 +802,16 @@ export class MainPosPage {
       this.orderNote = noteInput.value;
     });
 
-    // Close autocomplete on click outside
-    document.addEventListener('click', (e) => {
+    // Close autocomplete on click outside (clean up previous listener to prevent leaks)
+    if (this.boundOutsideClick) {
+      document.removeEventListener('click', this.boundOutsideClick);
+    }
+    this.boundOutsideClick = (e: MouseEvent) => {
       if (dropdown && !dropdown.contains(e.target as Node) && e.target !== nameInput && e.target !== phoneInput) {
         dropdown.style.display = 'none';
       }
-    });
+    };
+    document.addEventListener('click', this.boundOutsideClick);
 
     // Create Order button
     const createBtn = this.container.querySelector('#pos-btn-create-order');
@@ -881,8 +897,11 @@ export class MainPosPage {
         orderItems.push({
           productId: prod.id,
           productName: prod.name,
+          productCategory: getProductCategoryLabel(prod),
+          unit: getProductUnitLabel(prod) || undefined,
           quantity: qty,
           unitPrice: prod.unitPrice,
+          originalPrice: prod.unitPrice,
           lineTotal: prod.unitPrice * qty,
           costPrice: prod.costPrice,
         });
@@ -890,7 +909,7 @@ export class MainPosPage {
     }
 
     if (orderItems.length === 0) {
-      toast.show('Chưa chọn bánh', 'Vui lòng chọn ít nhất một sản phẩm bánh.', 'warning');
+      toast.show('Chưa chọn sản phẩm', 'Vui lòng chọn ít nhất một sản phẩm.', 'warning');
       return;
     }
 

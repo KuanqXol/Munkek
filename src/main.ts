@@ -83,7 +83,7 @@ class MunKekApp {
             <div class="brand-icon">${icons.bakery}</div>
             <div>
               <h1 style="font-size: 20px; font-weight: 800; color: var(--text-primary);">MunKek</h1>
-              <p style="font-size: 13px; color: var(--text-muted);">Quản lý Bán Bánh Trung Thu</p>
+              <p style="font-size: 13px; color: var(--text-muted);">Sổ Bán Hàng Cá Nhân</p>
             </div>
           </div>
 
@@ -339,7 +339,7 @@ class MunKekApp {
           </div>
           <div class="brand-text">
             <h1>MunKek</h1>
-            <p>Bán Bánh Trung Thu</p>
+            <p>Sổ Bán Hàng</p>
           </div>
         </div>
 
@@ -432,12 +432,12 @@ class MunKekApp {
     const topActions = document.getElementById('app-top-actions');
 
     const pageTitles: Record<PageId, string> = {
-      pos: 'Ghi nhận đơn hàng',
-      orders: 'Quản lý đơn hàng',
-      customers: 'Quản lý khách hàng',
-      analytics: 'Báo cáo & Phân tích kinh doanh',
-      products: 'Danh mục bánh & Bảng giá',
-      settings: 'Dữ liệu & Cài đặt hệ thống',
+      pos: 'Tạo đơn bán hàng',
+      orders: 'Sổ đơn hàng',
+      customers: 'Khách hàng',
+      analytics: 'Thống kê bán hàng',
+      products: 'Danh mục sản phẩm',
+      settings: 'Dữ liệu & Cài đặt',
       'edit-order': 'Chỉnh sửa đơn hàng',
     };
 

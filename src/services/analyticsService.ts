@@ -1,4 +1,5 @@
 import type { Order } from '../models/Order.ts';
+import { getProductCategoryLabel, getProductUnitLabel, UNCATEGORIZED_LABEL } from '../models/Product.ts';
 import { orderService } from './orderService.ts';
 import { productService } from './productService.ts';
 import { customerService } from './customerService.ts';
@@ -28,6 +29,7 @@ export interface AnalyticsReport {
     avgOrderValue: number;
     medianOrderValue: number;
     totalItemsSold: number;
+    quantityByUnit: Array<{ unit: string; quantity: number }>;
     avgItemsPerOrder: number;
     totalKnownCustomers: number;
     momRevenueGrowth: number | null; // % vs last month
@@ -50,8 +52,29 @@ export interface AnalyticsReport {
 
   // 3. Products
   products: {
-    bestSellersByQty: Array<{ productName: string; quantity: number; revenue: number; percent: number }>;
-    bestSellersByRevenue: Array<{ productName: string; quantity: number; revenue: number }>;
+    bestSellersByQty: Array<{
+      productName: string;
+      category?: string;
+      unit?: string;
+      quantity: number;
+      revenue: number;
+      percent: number;
+    }>;
+    bestSellersByRevenue: Array<{
+      productName: string;
+      category?: string;
+      unit?: string;
+      quantity: number;
+      revenue: number;
+    }>;
+    byCategory: Array<{
+      category: string;
+      orderCount: number;
+      totalQuantity: number;
+      quantityByUnit: Array<{ unit: string; quantity: number }>;
+      revenue: number;
+      percent: number;
+    }>;
     mostFrequentProduct: { productName: string; orderCount: number } | null;
     leastSoldProduct: { productName: string; quantity: number } | null;
     productCombos: Array<{ combo: string; count: number }>;
@@ -341,8 +364,16 @@ class AnalyticsService {
     const firstWithCust = sortedByDate.find((o) => o.customerName !== 'Khách không xác định');
     const latestWithCust = [...sortedByDate].reverse().find((o) => o.customerName !== 'Khách không xác định');
 
-    // 3. Products Analytics
-    const prodMap: Record<string, { quantity: number; revenue: number; orderCount: number }> = {};
+    // 3. Products & Category Analytics
+    const prodMap: Record<
+      string,
+      { quantity: number; revenue: number; orderCount: number; unit?: string; category?: string }
+    > = {};
+    const categoryMap: Record<
+      string,
+      { totalQuantity: number; revenue: number; orderIds: Set<string>; unitCounts: Record<string, number> }
+    > = {};
+    const overallUnitCounts: Record<string, number> = {};
     const comboMap: Record<string, number> = {};
 
     orders.forEach((o) => {
@@ -359,10 +390,28 @@ class AnalyticsService {
       }
 
       o.items.forEach((it) => {
+        const catalogMatch = allProducts.find(
+          (p) => (it.productId && p.id === it.productId) || p.name === it.productName
+        );
+        const resolvedUnit = it.unit?.trim() || (catalogMatch ? getProductUnitLabel(catalogMatch) : '') || 'món';
+        const resolvedCategory =
+          it.productCategory?.trim() ||
+          (catalogMatch ? getProductCategoryLabel(catalogMatch) : UNCATEGORIZED_LABEL);
+
+        overallUnitCounts[resolvedUnit] = (overallUnitCounts[resolvedUnit] || 0) + it.quantity;
+
         if (!prodMap[it.productName]) {
-          prodMap[it.productName] = { quantity: 0, revenue: 0, orderCount: 0 };
+          prodMap[it.productName] = {
+            quantity: 0,
+            revenue: 0,
+            orderCount: 0,
+            unit: resolvedUnit,
+            category: resolvedCategory,
+          };
         }
         prodMap[it.productName].quantity += it.quantity;
+        if (!prodMap[it.productName].unit && resolvedUnit) prodMap[it.productName].unit = resolvedUnit;
+        if (!prodMap[it.productName].category && resolvedCategory) prodMap[it.productName].category = resolvedCategory;
 
         // Proportional discount allocation per line
         const lineFraction = o.subtotal > 0 ? it.lineTotal / o.subtotal : 0;
@@ -371,11 +420,31 @@ class AnalyticsService {
 
         prodMap[it.productName].revenue += lineNet;
         prodMap[it.productName].orderCount += 1;
+
+        if (!categoryMap[resolvedCategory]) {
+          categoryMap[resolvedCategory] = {
+            totalQuantity: 0,
+            revenue: 0,
+            orderIds: new Set<string>(),
+            unitCounts: {},
+          };
+        }
+        categoryMap[resolvedCategory].totalQuantity += it.quantity;
+        categoryMap[resolvedCategory].revenue += lineNet;
+        categoryMap[resolvedCategory].orderIds.add(o.id);
+        categoryMap[resolvedCategory].unitCounts[resolvedUnit] =
+          (categoryMap[resolvedCategory].unitCounts[resolvedUnit] || 0) + it.quantity;
       });
     });
 
+    const quantityByUnit = Object.entries(overallUnitCounts)
+      .map(([unit, quantity]) => ({ unit, quantity }))
+      .sort((a, b) => b.quantity - a.quantity);
+
     const prodList = Object.entries(prodMap).map(([productName, data]) => ({
       productName,
+      category: data.category,
+      unit: data.unit,
       quantity: data.quantity,
       revenue: Math.round(data.revenue),
       orderCount: data.orderCount,
@@ -388,6 +457,18 @@ class AnalyticsService {
         percent: totalItemsSold > 0 ? Math.round((p.quantity / totalItemsSold) * 100) : 0,
       }));
     const bestSellersByRevenue = [...prodList].sort((a, b) => b.revenue - a.revenue).slice(0, 15);
+    const byCategory = Object.entries(categoryMap)
+      .map(([category, data]) => ({
+        category,
+        orderCount: data.orderIds.size,
+        totalQuantity: data.totalQuantity,
+        quantityByUnit: Object.entries(data.unitCounts)
+          .map(([unit, quantity]) => ({ unit, quantity }))
+          .sort((a, b) => b.quantity - a.quantity),
+        revenue: Math.round(data.revenue),
+        percent: totalFinalValue > 0 ? Number(((data.revenue / totalFinalValue) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.revenue - a.revenue);
     const mostFrequentProduct = [...prodList].sort((a, b) => b.orderCount - a.orderCount)[0] || null;
     const leastSoldProduct = [...prodList].sort((a, b) => a.quantity - b.quantity)[0] || null;
 
@@ -676,6 +757,7 @@ class AnalyticsService {
         avgOrderValue,
         medianOrderValue,
         totalItemsSold,
+        quantityByUnit,
         avgItemsPerOrder,
         totalKnownCustomers,
         momRevenueGrowth,
@@ -696,6 +778,7 @@ class AnalyticsService {
       products: {
         bestSellersByQty,
         bestSellersByRevenue,
+        byCategory,
         mostFrequentProduct,
         leastSoldProduct,
         productCombos,

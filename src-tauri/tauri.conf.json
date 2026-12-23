@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "MunKek - Quản lý Đơn Bánh Ngọt",
+        "title": "MunKek - Sổ Bán Hàng",
         "width": 1200,
         "height": 800,
         "minWidth": 900,
