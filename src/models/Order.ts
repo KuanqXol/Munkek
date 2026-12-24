@@ -1,6 +1,7 @@
 export type DiscountType = 'none' | 'percent' | 'fixed' | 'final' | 'amount' | 'override' | 'target_total';
 
 export type OrderStatus = 'pending' | 'preparing' | 'completed' | 'cancelled';
+export type OrderStockMode = 'standard' | 'excluded_opening';
 
 export interface OrderItem {
   productId?: string;
@@ -49,6 +50,10 @@ export interface Order {
   discountAmount: number; // Số tiền được giảm thực tế (VNĐ)
   finalTotal: number; // Thành tiền cuối cùng sau giảm giá
   discountNote?: string;
+
+  // Inventory accounting metadata (set by service on creation, preserved across edits)
+  stockTimestamp?: string; // ISO 8601 mốc tính kho khi tạo đơn; đơn cũ trước v1.1 thiếu mốc này
+  stockMode?: OrderStockMode; // 'excluded_opening' = Ghi bổ sung đơn cũ đã tính vào tồn
 
   // Legacy fields for backward compatibility
   total: number; // Alias of finalTotal
@@ -371,6 +376,14 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
   const note = raw.note ? String(raw.note).trim() : undefined;
   const deposit = raw.deposit !== undefined && raw.deposit !== null && raw.deposit !== '' ? Math.max(0, Number(raw.deposit) || 0) : undefined;
   const status = typeof raw.status === 'string' && raw.status.trim() ? raw.status.trim() : undefined;
+  const stockTimestamp =
+    typeof raw.stockTimestamp === 'string' && raw.stockTimestamp.trim() ? raw.stockTimestamp.trim() : undefined;
+  const stockMode: OrderStockMode | undefined =
+    raw.stockMode === 'excluded_opening'
+      ? 'excluded_opening'
+      : raw.stockMode === 'standard'
+        ? 'standard'
+        : undefined;
   const payment = getOrderPaymentSummary({ finalTotal, total: finalTotal, deposit, status });
 
   // Legacy summary helpers
@@ -412,5 +425,7 @@ export function normalizeOrder(raw: Record<string, unknown>, index = 0): Order {
     deposit,
     remaining: payment.remaining ?? undefined,
     status,
+    stockTimestamp,
+    stockMode,
   };
 }
