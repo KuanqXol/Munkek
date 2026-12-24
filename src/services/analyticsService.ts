@@ -6,14 +6,24 @@ import {
 } from '../models/Order.ts';
 import {
   type Product,
+  type ProductImagePreset,
   getProductCategoryLabel,
+  getProductImagePreset,
   getProductUnitLabel,
   UNCATEGORIZED_LABEL,
 } from '../models/Product.ts';
 import type { Customer } from '../models/Customer.ts';
+import {
+  type InventoryDocument,
+  computeProductStockSummary,
+  createEmptyInventoryDocument,
+  safeAddVnd,
+  safeMultiplyVnd,
+} from '../models/Inventory.ts';
 import { orderService } from './orderService.ts';
 import { productService } from './productService.ts';
 import { customerService } from './customerService.ts';
+import { inventoryService } from './inventoryService.ts';
 import { extractDatePart, formatDate, getTodayString } from '../utils/formatters.ts';
 
 export type AnalyticsPeriod = 'today' | '7days' | 'month' | 'last_month' | 'year' | 'all' | 'custom';
@@ -59,6 +69,42 @@ export interface PeriodComparison {
   previousOrders: number;
   revenueChangePercent: number | null; // null when baseline is 0
   orderChangePercent: number | null; // null when baseline is 0
+}
+
+export interface RestockItemRow {
+  productId: string;
+  productName: string;
+  category: string;
+  unit: string;
+  currentStock: number;
+  lowStockThreshold?: number;
+  status: 'out_of_stock' | 'low_stock';
+  imageUrl?: string;
+  imagePreset: ProductImagePreset;
+}
+
+export interface PurchaseProductBreakdownRow {
+  productId: string;
+  productName: string;
+  unit: string;
+  quantity: number;
+  receiptCount: number;
+  recordedTotal: number;
+  pricedLineCount: number;
+  missingPriceLineCount: number;
+}
+
+export interface InventoryAnalyticsSection {
+  activeReceiptCount: number;
+  recordedPurchaseTotal: number;
+  pricedLineCount: number;
+  missingPriceLineCount: number;
+  totalLineCount: number;
+  purchasedByUnit: Array<{ unit: string; quantity: number }>;
+  purchasedByProduct: PurchaseProductBreakdownRow[];
+  itemsNeedingRestock: RestockItemRow[];
+  trackedVisibleCount: number;
+  isCorrupted: boolean;
 }
 
 export interface AnalyticsReport {
@@ -225,6 +271,9 @@ export interface AnalyticsReport {
     abnormalZeroTotalOrdersCount: number;
     potentialDuplicateCustomersCount: number;
   };
+
+  // 10. Purchasing & Current Inventory Actionables
+  inventory: InventoryAnalyticsSection;
 }
 
 function formatYmd(d: Date): string {
@@ -368,10 +417,24 @@ class AnalyticsService {
     customStart?: string,
     customEnd?: string
   ): Promise<AnalyticsReport> {
-    const allOrders = await orderService.getAllOrders();
-    const allProducts = await productService.getAllProducts();
-    const allCustomers = await customerService.getAllCustomers();
-    return this.computeReportFromData(allOrders, allProducts, allCustomers, period, customStart, customEnd);
+    await inventoryService.init();
+    const [allOrders, allProducts, allCustomers] = await Promise.all([
+      orderService.getAllOrders(),
+      productService.getAllProducts(),
+      customerService.getAllCustomers(),
+    ]);
+    const inventoryDoc = inventoryService.getDocumentSnapshot();
+    return this.computeReportFromData(
+      allOrders,
+      allProducts,
+      allCustomers,
+      period,
+      customStart,
+      customEnd,
+      undefined,
+      inventoryDoc,
+      inventoryService.isCorrupted()
+    );
   }
 
   /**
@@ -384,7 +447,9 @@ class AnalyticsService {
     period: AnalyticsPeriod = 'all',
     customStart?: string,
     customEnd?: string,
-    referenceTodayStr?: string
+    referenceTodayStr?: string,
+    inventoryDoc?: InventoryDocument,
+    isInventoryCorrupted = false
   ): AnalyticsReport {
     const todayStr = referenceTodayStr || getTodayString();
     const validAllOrders = allOrders.filter((o) => o.status !== 'cancelled');
@@ -1048,6 +1113,158 @@ class AnalyticsService {
         abnormalZeroTotalOrdersCount,
         potentialDuplicateCustomersCount,
       },
+      inventory: this.computeInventoryAnalytics(
+        inventoryDoc ?? createEmptyInventoryDocument(),
+        allProducts,
+        allOrders,
+        periodRes.isInvalidRange ? null : periodRes.startDate,
+        periodRes.isInvalidRange ? null : periodRes.endDate,
+        periodRes.isInvalidRange,
+        isInventoryCorrupted
+      ),
+    };
+  }
+
+  public computeInventoryAnalytics(
+    inventoryDoc: InventoryDocument,
+    allProducts: ReadonlyArray<Product>,
+    allOrders: ReadonlyArray<Order>,
+    startDate: string | null,
+    endDate: string | null,
+    isInvalidRange = false,
+    isCorrupted = false
+  ): InventoryAnalyticsSection {
+    const activeReceiptsInPeriod = isInvalidRange
+      ? []
+      : inventoryDoc.receipts.filter((r) => {
+          if (r.status !== 'active') return false;
+          if (startDate && r.receiptDate < startDate) return false;
+          if (endDate && r.receiptDate > endDate) return false;
+          return true;
+        });
+
+    let recordedPurchaseTotal = 0;
+    let pricedLineCount = 0;
+    let missingPriceLineCount = 0;
+    let totalLineCount = 0;
+
+    const unitCounts = new Map<string, number>();
+    const prodAgg = new Map<
+      string,
+      {
+        productId: string;
+        productName: string;
+        unit: string;
+        quantity: number;
+        receiptIds: Set<string>;
+        recordedTotal: number;
+        pricedLineCount: number;
+        missingPriceLineCount: number;
+      }
+    >();
+    const productsById = new Map(allProducts.map((p) => [p.id, p]));
+
+    for (const receipt of activeReceiptsInPeriod) {
+      for (const item of receipt.items) {
+        totalLineCount++;
+        const unitKey = (item.unit || '').trim() || 'món';
+        unitCounts.set(unitKey, (unitCounts.get(unitKey) || 0) + item.quantity);
+
+        const catalogProd = productsById.get(item.productId);
+        const key = `${item.productId}::${unitKey.toLowerCase()}`;
+        let row = prodAgg.get(key);
+        if (!row) {
+          row = {
+            productId: item.productId,
+            productName: catalogProd?.name || item.productName,
+            unit: unitKey,
+            quantity: 0,
+            receiptIds: new Set<string>(),
+            recordedTotal: 0,
+            pricedLineCount: 0,
+            missingPriceLineCount: 0,
+          };
+          prodAgg.set(key, row);
+        }
+
+        row.quantity += item.quantity;
+        row.receiptIds.add(receipt.id);
+
+        if (item.unitCost !== undefined && item.unitCost !== null) {
+          const lineTotal = safeMultiplyVnd(item.quantity, item.unitCost);
+          recordedPurchaseTotal = safeAddVnd(recordedPurchaseTotal, lineTotal);
+          row.recordedTotal = safeAddVnd(row.recordedTotal, lineTotal);
+          pricedLineCount++;
+          row.pricedLineCount++;
+        } else {
+          missingPriceLineCount++;
+          row.missingPriceLineCount++;
+        }
+      }
+    }
+
+    const purchasedByUnit = Array.from(unitCounts.entries())
+      .map(([unit, quantity]) => ({ unit, quantity }))
+      .sort((a, b) => b.quantity - a.quantity || a.unit.localeCompare(b.unit));
+
+    const purchasedByProduct: PurchaseProductBreakdownRow[] = Array.from(prodAgg.values())
+      .map((r) => ({
+        productId: r.productId,
+        productName: r.productName,
+        unit: r.unit,
+        quantity: r.quantity,
+        receiptCount: r.receiptIds.size,
+        recordedTotal: r.recordedTotal,
+        pricedLineCount: r.pricedLineCount,
+        missingPriceLineCount: r.missingPriceLineCount,
+      }))
+      .sort(
+        (a, b) =>
+          b.recordedTotal - a.recordedTotal ||
+          b.quantity - a.quantity ||
+          a.productName.localeCompare(b.productName, 'vi')
+      );
+
+    // Current items needing restock (tracked, visible/active on POS, currently out_of_stock or low_stock)
+    const itemsNeedingRestock: RestockItemRow[] = [];
+    let trackedVisibleCount = 0;
+
+    for (const product of allProducts) {
+      if (product.isVisible === false) continue;
+      const summary = computeProductStockSummary(product.id, inventoryDoc, allOrders, product);
+      if (!summary.tracked || summary.currentStock === null) continue;
+      trackedVisibleCount++;
+      if (summary.status === 'out_of_stock' || summary.status === 'low_stock') {
+        itemsNeedingRestock.push({
+          productId: product.id,
+          productName: product.name,
+          category: getProductCategoryLabel(product),
+          unit: summary.unit,
+          currentStock: summary.currentStock,
+          lowStockThreshold: summary.lowStockThreshold,
+          status: summary.status,
+          imageUrl: product.imageUrl,
+          imagePreset: getProductImagePreset(product),
+        });
+      }
+    }
+
+    itemsNeedingRestock.sort((a, b) => {
+      if (a.status !== b.status) return a.status === 'out_of_stock' ? -1 : 1;
+      return a.currentStock - b.currentStock || a.productName.localeCompare(b.productName, 'vi');
+    });
+
+    return {
+      activeReceiptCount: activeReceiptsInPeriod.length,
+      recordedPurchaseTotal,
+      pricedLineCount,
+      missingPriceLineCount,
+      totalLineCount,
+      purchasedByUnit,
+      purchasedByProduct,
+      itemsNeedingRestock,
+      trackedVisibleCount,
+      isCorrupted,
     };
   }
 

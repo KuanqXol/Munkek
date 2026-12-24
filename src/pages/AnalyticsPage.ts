@@ -7,17 +7,22 @@ import {
   type TrendBucket,
 } from '../services/analyticsService.ts';
 import { backupService } from '../services/backupService.ts';
+import { imageService, showProductPhotos } from '../services/imageService.ts';
+import { PRODUCT_IMAGE_PRESETS } from '../models/Product.ts';
+import { formatStockQuantity } from '../models/Inventory.ts';
 import { formatCurrency, escapeHtml } from '../utils/formatters.ts';
 import { toast } from '../components/Toast.ts';
 import { icons } from '../utils/icons.ts';
 
 type TrendMetric = 'revenue' | 'orders';
+type AnalyticsSectionTab = 'sales' | 'inventory';
 
 export class AnalyticsPage {
   private container: HTMLElement;
   private onNavigate: (page: string, param?: string) => void;
 
   private currentPeriod: AnalyticsPeriod = 'month';
+  private activeSection: AnalyticsSectionTab = 'sales';
   private customStartDate = '';
   private customEndDate = '';
   private trendMetric: TrendMetric = 'revenue';
@@ -25,6 +30,7 @@ export class AnalyticsPage {
   private showAllProducts = false;
 
   private report: AnalyticsReport | null = null;
+  private restockImages: Map<string, string> = new Map();
 
   constructor(container: HTMLElement, onNavigate: (page: string, param?: string) => void) {
     this.container = container;
@@ -40,6 +46,14 @@ export class AnalyticsPage {
         this.customStartDate,
         this.customEndDate
       );
+      this.restockImages.clear();
+      if (this.report) {
+        for (const item of this.report.inventory.itemsNeedingRestock) {
+          if (!item.imageUrl) continue;
+          const url = await imageService.resolveImageUrl(item.imageUrl);
+          if (url) this.restockImages.set(item.productId, url);
+        }
+      }
     } catch (err) {
       console.error('Lỗi khi tính toán báo cáo thống kê:', err);
       toast.show('Lỗi', 'Không thể tạo báo cáo thống kê.', 'error');
@@ -64,10 +78,39 @@ export class AnalyticsPage {
 
     const r = this.report;
     const o = r.overview;
-    const isEmpty = !r.isInvalidRange && o.totalOrders === 0;
+    const inv = r.inventory;
+    const isEmptySales = !r.isInvalidRange && o.totalOrders === 0;
 
     this.container.innerHTML = `
       <div class="analytics-page">
+        <!-- Section Switcher: Bán hàng vs Nhập hàng & tồn kho -->
+        <div class="analytics-section-tabs">
+          <div class="inventory-tabs" role="tablist" aria-label="Nhóm báo cáo thống kê">
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${this.activeSection === 'sales'}"
+              class="inventory-tab-btn ${this.activeSection === 'sales' ? 'active' : ''}"
+              data-analytics-section="sales"
+            >
+              Bán hàng
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected="${this.activeSection === 'inventory'}"
+              class="inventory-tab-btn ${this.activeSection === 'inventory' ? 'active' : ''}"
+              data-analytics-section="inventory"
+            >
+              Nhập hàng &amp; tồn kho${
+                inv.itemsNeedingRestock.length > 0
+                  ? `<span class="analytics-section-tab-count">${inv.itemsNeedingRestock.length}</span>`
+                  : ''
+              }
+            </button>
+          </div>
+        </div>
+
         <!-- Unified Carbon-style Period & Action Toolbar (Single Page Title lives in Top Bar) -->
         <div class="filter-bar analytics-toolbar">
           <div class="analytics-period-bar" role="tablist" aria-label="Chọn kỳ thống kê">
@@ -135,19 +178,26 @@ export class AnalyticsPage {
             Phạm vi báo cáo: <strong>${escapeHtml(r.periodLabel)}</strong>
             <span class="range-dates">(${escapeHtml(r.dateRangeDisplay)})</span>
           </span>
-          <span class="range-note">Tính cả hai đầu ngày • Loại trừ đơn đã hủy</span>
+          <span class="range-note">${
+            this.activeSection === 'sales'
+              ? 'Tính cả hai đầu ngày • Loại trừ đơn đã hủy'
+              : 'Lọc tiền nhập theo ngày nhập • Loại trừ phiếu đã hủy'
+          }</span>
         </div>
 
         ${
           r.isInvalidRange
             ? this.renderInvalidRangeState(r.rangeError || 'Khoảng ngày không hợp lệ.')
-            : isEmpty
-              ? this.renderEmptyPeriodState(r)
-              : this.renderPopulatedReport(r)
+            : this.activeSection === 'inventory'
+              ? this.renderInventoryAnalyticsSection(r)
+              : isEmptySales
+                ? this.renderEmptyPeriodState(r)
+                : this.renderPopulatedReport(r)
         }
       </div>
     `;
 
+    showProductPhotos(this.container, (pid) => this.restockImages.delete(pid));
     this.attachEvents();
   }
 
@@ -195,6 +245,247 @@ export class AnalyticsPage {
           </button>
         </div>
       </div>
+    `;
+  }
+
+  private renderInventoryAnalyticsSection(r: AnalyticsReport): string {
+    const inv = r.inventory;
+    const unitSummary =
+      inv.purchasedByUnit.length > 0
+        ? inv.purchasedByUnit.map((u) => `${u.quantity} ${u.unit}`).join(' • ')
+        : 'Chưa có hàng nhập trong kỳ';
+
+    let purchaseValueMain: string;
+    let purchaseValueMeta: string;
+    if (inv.activeReceiptCount === 0) {
+      purchaseValueMain = '0 ₫';
+      purchaseValueMeta = '0 ₫ · Chưa có phiếu nhập trong kỳ';
+    } else if (inv.pricedLineCount === 0) {
+      purchaseValueMain = 'Chưa ghi tiền nhập';
+      purchaseValueMeta = `${inv.missingPriceLineCount} dòng chưa có giá`;
+    } else if (inv.missingPriceLineCount > 0) {
+      purchaseValueMain = formatCurrency(inv.recordedPurchaseTotal);
+      purchaseValueMeta = `Đã ghi · ${inv.missingPriceLineCount} dòng chưa có giá`;
+    } else {
+      purchaseValueMain = formatCurrency(inv.recordedPurchaseTotal);
+      purchaseValueMeta = `Đã ghi đủ giá cho toàn bộ ${inv.pricedLineCount} dòng`;
+    }
+
+    return `
+      ${
+        inv.isCorrupted
+          ? `<div class="inventory-alert-banner is-error" role="alert">
+               <strong>Tệp kho hàng đang lỗi:</strong> Số liệu nhập hàng và tồn kho tạm thời không khả dụng.
+             </div>`
+          : ''
+      }
+
+      <!-- 3 Core Purchasing & Stock KPIs -->
+      <section class="analytics-kpi-3" aria-label="Chỉ số nhập hàng và tồn kho">
+        <div class="kpi-card kpi-card-primary">
+          <div class="kpi-label">Tiền nhập đã ghi</div>
+          <div class="kpi-value tabular-num">${escapeHtml(purchaseValueMain)}</div>
+          <div class="kpi-meta">${escapeHtml(purchaseValueMeta)}</div>
+          <div class="kpi-link-row">
+            <button type="button" class="link-btn-sm btn-analytics-open-receipts">
+              Xem phiếu nhập trong kỳ →
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">Số phiếu nhập</div>
+          <div class="kpi-value tabular-num">${inv.activeReceiptCount} <span class="kpi-unit">phiếu</span></div>
+          <div class="kpi-meta">${escapeHtml(unitSummary)}</div>
+          <div class="kpi-link-row">
+            <button type="button" class="link-btn-sm btn-analytics-open-receipts">
+              Mở danh sách phiếu nhập →
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-card">
+          <div class="kpi-label">
+            Mặt hàng cần nhập <span class="kpi-current-tag">Hiện tại</span>
+          </div>
+          <div class="kpi-value tabular-num">${inv.itemsNeedingRestock.length} <span class="kpi-unit">mặt hàng</span></div>
+          <div class="kpi-meta">
+            ${
+              inv.trackedVisibleCount === 0
+                ? 'Chưa có sản phẩm nào bật theo dõi tồn'
+                : `Đang theo dõi ${inv.trackedVisibleCount} mặt hàng đang bán`
+            }
+          </div>
+          <div class="kpi-link-row">
+            <button type="button" class="link-btn-sm" id="btn-analytics-open-low-stock">
+              Mở danh sách cần nhập trong Kho →
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Actionable List First: Current Items Needing Restock -->
+      <section class="card analytics-panel" aria-label="Mặt hàng cần nhập hiện tại">
+        <div class="panel-header">
+          <div>
+            <h3 class="panel-title">Mặt hàng cần nhập <span class="kpi-current-tag">Hiện tại</span></h3>
+            <p class="panel-subtitle">Các sản phẩm đang bán, đã bật theo dõi tồn và hiện hết hàng hoặc chạm ngưỡng sắp hết</p>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-analytics-new-receipt" ${inv.isCorrupted ? 'disabled' : ''}>
+            ${icons.plus} <span>Nhập hàng</span>
+          </button>
+        </div>
+
+        <div class="panel-body" style="padding: 0;">
+          ${
+            inv.itemsNeedingRestock.length === 0
+              ? `
+            <div class="empty-state" style="padding: 28px 16px;">
+              <div class="empty-state-title" style="font-size: 15px;">
+                ${inv.trackedVisibleCount === 0 ? 'Chưa bật theo dõi tồn kho' : 'Hiện chưa có mặt hàng nào cần nhập'}
+              </div>
+              <p class="empty-state-desc">
+                ${
+                  inv.trackedVisibleCount === 0
+                    ? 'Mở Kho hàng hoặc tạo phiếu nhập để bắt đầu theo dõi tồn kho cho các mặt hàng đang bán.'
+                    : 'Tất cả sản phẩm đang theo dõi đều còn hàng trên mức cảnh báo.'
+                }
+              </p>
+            </div>
+          `
+              : `
+            <div style="overflow-x: auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Sản phẩm</th>
+                    <th style="width: 150px;">Tồn hiện tại</th>
+                    <th style="width: 120px;">Trạng thái</th>
+                    <th class="col-actions" style="width: 132px;">Thao tác</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${inv.itemsNeedingRestock
+                    .map((item) => {
+                      const preset = PRODUCT_IMAGE_PRESETS[item.imagePreset];
+                      const photo = this.restockImages.get(item.productId);
+                      return `
+                        <tr>
+                          <td>
+                            <div class="inv-product-cell">
+                              <div class="table-prod-thumb">
+                                <img class="product-preset-art" src="${preset.url}" alt="" loading="lazy" />
+                                ${photo ? `<img class="product-photo" src="${escapeHtml(photo)}" alt="" data-img-pid="${escapeHtml(item.productId)}" loading="lazy" />` : ''}
+                              </div>
+                              <div class="inv-product-cell-text">
+                                <div class="inv-product-title-line">
+                                  <span class="cell-primary-title">${escapeHtml(item.productName)}</span>
+                                  <span class="code-text" style="font-size: 11px;">${escapeHtml(item.productId)}</span>
+                                </div>
+                                <div class="cell-sub-meta">${escapeHtml(item.category)}</div>
+                              </div>
+                            </div>
+                          </td>
+                          <td class="tabular-num">
+                            <strong>${escapeHtml(formatStockQuantity(item.currentStock, item.unit))}</strong>
+                            ${
+                              item.lowStockThreshold !== undefined
+                                ? `<div class="cell-sub-meta">Ngưỡng ≤ ${item.lowStockThreshold}</div>`
+                                : ''
+                            }
+                          </td>
+                          <td>
+                            <span class="stock-state-text ${item.status === 'out_of_stock' ? 'is-out' : 'is-low'}">
+                              ${item.status === 'out_of_stock' ? 'Hết hàng' : 'Sắp hết'}
+                            </span>
+                          </td>
+                          <td class="col-actions">
+                            <button
+                              type="button"
+                              class="btn btn-secondary btn-sm btn-analytics-restock-one"
+                              data-pid="${escapeHtml(item.productId)}"
+                              ${inv.isCorrupted ? 'disabled' : ''}
+                            >
+                              Nhập thêm
+                            </button>
+                          </td>
+                        </tr>
+                      `;
+                    })
+                    .join('')}
+                </tbody>
+              </table>
+            </div>
+          `
+          }
+        </div>
+      </section>
+
+      <!-- Period Purchase Breakdown by Product (Reconciles 100% with KPI) -->
+      ${
+        inv.purchasedByProduct.length > 0
+          ? `
+        <section class="card analytics-panel" aria-label="Chi tiết nhập hàng theo mặt hàng trong kỳ">
+          <div class="panel-header">
+            <div>
+              <h3 class="panel-title">Chi tiết nhập hàng theo sản phẩm trong kỳ</h3>
+              <p class="panel-subtitle">Số lượng tách theo từng mã và đơn vị • Tổng tiền đã ghi khớp với chỉ số kỳ</p>
+            </div>
+          </div>
+          <div class="panel-body" style="padding: 0;">
+            <div style="overflow-x: auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Sản phẩm</th>
+                    <th class="col-num" style="width: 116px;">Số lượng nhập</th>
+                    <th class="col-num" style="width: 82px;">Số phiếu</th>
+                    <th class="col-num" style="width: 175px;">Tiền nhập đã ghi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${inv.purchasedByProduct
+                    .map(
+                      (row) => `
+                    <tr>
+                      <td>
+                        <div class="cell-primary-title">${escapeHtml(row.productName)}</div>
+                        <div class="code-text" style="font-size: 11px;">${escapeHtml(row.productId)}</div>
+                      </td>
+                      <td class="col-num tabular-num">${escapeHtml(formatStockQuantity(row.quantity, row.unit))}</td>
+                      <td class="col-num tabular-num">${row.receiptCount}</td>
+                      <td class="col-num tabular-num">
+                        ${
+                          row.pricedLineCount === 0
+                            ? `<span class="cell-muted">Chưa ghi</span>`
+                            : `<strong class="money-primary">${formatCurrency(row.recordedTotal)}</strong>`
+                        }
+                        ${
+                          row.pricedLineCount > 0 && row.missingPriceLineCount > 0
+                            ? `<div class="cell-sub-meta">${row.missingPriceLineCount} dòng chưa có giá</div>`
+                            : ''
+                        }
+                      </td>
+                    </tr>
+                  `
+                    )
+                    .join('')}
+                </tbody>
+                <tfoot>
+                  <tr class="table-total-row">
+                    <td colspan="3"><strong>Tổng tiền nhập đã ghi trong kỳ${inv.missingPriceLineCount > 0 ? ` (${inv.missingPriceLineCount} dòng chưa có giá)` : ''}</strong></td>
+                    <td class="col-num tabular-num">
+                      <strong class="money-primary">${inv.pricedLineCount === 0 ? 'Chưa ghi' : formatCurrency(inv.recordedPurchaseTotal)}</strong>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </div>
+        </section>
+      `
+          : ''
+      }
     `;
   }
 
@@ -601,7 +892,45 @@ export class AnalyticsPage {
     }
   }
 
+  private navigateToPeriodReceipts(): void {
+    if (!this.report || this.report.isInvalidRange) return;
+    if (this.report.startDate || this.report.endDate) {
+      this.onNavigate('inventory', `receipts|${this.report.startDate || ''}|${this.report.endDate || ''}`);
+    } else {
+      this.onNavigate('inventory', 'receipts');
+    }
+  }
+
   private attachEvents(): void {
+    this.container.querySelectorAll('[data-analytics-section]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const sec = (e.currentTarget as HTMLElement).getAttribute('data-analytics-section') as AnalyticsSectionTab;
+        if (sec && sec !== this.activeSection) {
+          this.activeSection = sec;
+          this.renderFullView();
+        }
+      });
+    });
+
+    this.container.querySelectorAll('.btn-analytics-open-receipts').forEach((btn) => {
+      btn.addEventListener('click', () => this.navigateToPeriodReceipts());
+    });
+
+    this.container.querySelector('#btn-analytics-open-low-stock')?.addEventListener('click', () => {
+      this.onNavigate('inventory', 'stock|low');
+    });
+
+    this.container.querySelector('#btn-analytics-new-receipt')?.addEventListener('click', () => {
+      this.onNavigate('inventory', 'new-receipt');
+    });
+
+    this.container.querySelectorAll('.btn-analytics-restock-one').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        const pid = (e.currentTarget as HTMLElement).getAttribute('data-pid');
+        if (pid) this.onNavigate('inventory', `new-receipt|${pid}`);
+      });
+    });
+
     this.container.querySelectorAll('.period-btn').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         const period = (e.currentTarget as HTMLElement).getAttribute('data-period') as AnalyticsPeriod;
