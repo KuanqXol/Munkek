@@ -3,6 +3,7 @@ import {
   type OrderItem,
   type DiscountType,
   type CustomerSnapshot,
+  type OrderStockMode,
   UNNAMED_CUSTOMER_LABEL,
   calculateOrderDiscountAndTotal,
   getDisplayCustomerName,
@@ -12,6 +13,9 @@ import {
 } from '../models/Order.ts';
 import { storageService } from './storageService.ts';
 import { customerService } from './customerService.ts';
+import { productService } from './productService.ts';
+import { inventoryService } from './inventoryService.ts';
+import { runStockTransaction } from './stockLock.ts';
 import {
   extractDatePart,
   getCurrentLocalDateTimeString,
@@ -34,6 +38,7 @@ export interface CreateOrderInput {
   deposit?: number;
   status?: string;
   discountNote?: string;
+  stockMode?: OrderStockMode;
 }
 
 export type UpdateOrderInput = Partial<CreateOrderInput> & {
@@ -90,258 +95,325 @@ class OrderService {
   }
 
   /**
-   * Fast order recording: minimal actions, instant calculation
+   * Fast order recording: minimal actions, instant calculation, serialized stock validation,
+   * and safe commit (in-memory array is updated ONLY after storage write succeeds).
    */
   public async addOrder(input: CreateOrderInput): Promise<Order> {
-    await this.ensureLoaded();
+    return runStockTransaction(async () => {
+      await this.ensureLoaded();
+      await inventoryService.init();
+      inventoryService.assertWritable();
 
-    if (!input.items || input.items.length === 0) {
-      throw new Error('Đơn hàng phải có ít nhất một sản phẩm.');
-    }
-
-    const items: OrderItem[] = input.items.map((it) => {
-      const qty = Math.max(1, Number(it.quantity) || 1);
-      const uPrice = Math.max(
-        0,
-        Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0
-      );
-      return {
-        productId: it.productId,
-        productName: it.productName.trim(),
-        productCategory: it.productCategory ? it.productCategory.trim() : undefined,
-        unit: it.unit ? it.unit.trim() : undefined,
-        unitPrice: uPrice,
-        originalPrice: it.originalPrice !== undefined ? Math.max(0, Number(it.originalPrice)) : uPrice,
-        customPrice: it.customPrice !== undefined ? Math.max(0, Number(it.customPrice)) : undefined,
-        quantity: qty,
-        lineTotal: qty * uPrice,
-        costPrice: it.costPrice !== undefined ? Math.max(0, Number(it.costPrice)) : undefined,
-      };
-    });
-
-    const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
-    const normDiscountType = normalizeDiscountType(input.discountType);
-    const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
-      subtotal,
-      normDiscountType,
-      input.discountValue
-    );
-
-    const now = new Date().toISOString();
-    const soldAt = input.soldAt ? input.soldAt.trim() : getCurrentLocalDateTimeString();
-    const orderDate = input.orderDate || extractDatePart(soldAt) || getTodayString();
-    const rawCustomerName = (input.customer?.name || input.customerName || '').trim();
-    const customerName = isUnnamedCustomer(rawCustomerName) ? UNNAMED_CUSTOMER_LABEL : rawCustomerName;
-    const phone = (input.customer?.phone || input.phone || '').trim();
-    const address = (input.customer?.address || input.address || '').trim();
-
-    // If a real customer name is provided, auto-link or save to customer directory
-    let customerId: string | undefined = input.customer?.id;
-    if (!customerId && !isUnnamedCustomer(customerName)) {
-      try {
-        const c = await customerService.findOrCreateCustomer(customerName, phone, address);
-        customerId = c.id;
-      } catch (err) {
-        console.warn('Could not auto-link customer:', err);
+      if (!input.items || input.items.length === 0) {
+        throw new Error('Đơn hàng phải có ít nhất một sản phẩm.');
       }
-    }
 
-    const rawOrder: Record<string, unknown> = {
-      id: this.generateNextId(),
-      orderDate,
-      soldAt,
-      deliveryDate: input.deliveryDate ? input.deliveryDate.trim() : undefined,
-      createdAt: now,
-      updatedAt: now,
-      customer: {
-        id: customerId,
-        name: customerName,
+      const items: OrderItem[] = input.items.map((it) => {
+        const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+        const uPrice = Math.max(
+          0,
+          Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0
+        );
+        return {
+          productId: it.productId,
+          productName: it.productName.trim(),
+          productCategory: it.productCategory ? it.productCategory.trim() : undefined,
+          unit: it.unit ? it.unit.trim() : undefined,
+          unitPrice: uPrice,
+          originalPrice: it.originalPrice !== undefined ? Math.max(0, Number(it.originalPrice)) : uPrice,
+          customPrice: it.customPrice !== undefined ? Math.max(0, Number(it.customPrice)) : undefined,
+          quantity: qty,
+          lineTotal: qty * uPrice,
+          costPrice: it.costPrice !== undefined ? Math.max(0, Number(it.costPrice)) : undefined,
+        };
+      });
+
+      const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+      const normDiscountType = normalizeDiscountType(input.discountType);
+      const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
+        subtotal,
+        normDiscountType,
+        input.discountValue
+      );
+
+      const now = new Date().toISOString();
+      const maxTrackedSince = inventoryService.getMaxTrackedSince();
+      const stockTimestamp = maxTrackedSince && now < maxTrackedSince ? maxTrackedSince : now;
+      const stockMode: OrderStockMode = input.stockMode === 'excluded_opening' ? 'excluded_opening' : 'standard';
+
+      const soldAt = input.soldAt ? input.soldAt.trim() : getCurrentLocalDateTimeString();
+      const orderDate = input.orderDate || extractDatePart(soldAt) || getTodayString();
+      const rawCustomerName = (input.customer?.name || input.customerName || '').trim();
+      const customerName = isUnnamedCustomer(rawCustomerName) ? UNNAMED_CUSTOMER_LABEL : rawCustomerName;
+      const phone = (input.customer?.phone || input.phone || '').trim();
+      const address = (input.customer?.address || input.address || '').trim();
+
+      const rawOrder: Record<string, unknown> = {
+        id: this.generateNextId(),
+        orderDate,
+        soldAt,
+        deliveryDate: input.deliveryDate ? input.deliveryDate.trim() : undefined,
+        createdAt: now,
+        updatedAt: now,
+        stockTimestamp,
+        stockMode,
+        customer: {
+          id: input.customer?.id,
+          name: customerName,
+          phone: phone || undefined,
+          address: address || undefined,
+        },
+        customerId: input.customer?.id,
+        customerName,
         phone: phone || undefined,
         address: address || undefined,
-      },
-      customerId,
-      customerName,
-      phone: phone || undefined,
-      address: address || undefined,
-      note: input.note ? input.note.trim() : undefined,
-      deposit: input.deposit !== undefined ? Number(input.deposit) : undefined,
-      status: input.status,
-      discountNote: input.discountNote,
-      items,
-      subtotal,
-      discountType: normDiscountType,
-      discountValue: input.discountValue,
-      discountAmount,
-      finalTotal,
-      total: finalTotal,
-    };
+        note: input.note ? input.note.trim() : undefined,
+        deposit: input.deposit !== undefined ? Number(input.deposit) : undefined,
+        status: input.status,
+        discountNote: input.discountNote,
+        items,
+        subtotal,
+        discountType: normDiscountType,
+        discountValue: input.discountValue,
+        discountAmount,
+        finalTotal,
+        total: finalTotal,
+      };
 
-    const newOrder = normalizeOrder(rawOrder);
-    this.orders.unshift(newOrder);
-    await storageService.saveOrders(this.orders);
-    return newOrder;
+      const candidateOrder = normalizeOrder(rawOrder);
+
+      // Validate stock against current saved orders BEFORE creating customer or mutating state
+      const products = await productService.getAllProducts();
+      inventoryService.validateOrderStockChange(undefined, candidateOrder, this.orders, products);
+
+      // If a real customer name is provided, auto-link or save to customer directory
+      let customerId: string | undefined = input.customer?.id;
+      if (!customerId && !isUnnamedCustomer(customerName)) {
+        try {
+          const c = await customerService.findOrCreateCustomer(customerName, phone, address);
+          customerId = c.id;
+        } catch (err) {
+          console.warn('Could not auto-link customer:', err);
+        }
+      }
+
+      const newOrder = normalizeOrder({
+        ...candidateOrder,
+        customerId,
+        customer: {
+          ...candidateOrder.customer,
+          id: customerId,
+        },
+      });
+
+      const nextOrders = [newOrder, ...this.orders];
+      await storageService.saveOrders(nextOrders);
+      this.orders = nextOrders;
+      return newOrder;
+    });
   }
 
   /**
-   * Update an existing order at any time
+   * Update an existing order at any time with serialized stock delta verification
+   * and safe commit (in-memory array is updated ONLY after storage write succeeds).
    */
   public async updateOrder(id: string, input: UpdateOrderInput): Promise<Order> {
-    await this.ensureLoaded();
+    return runStockTransaction(async () => {
+      await this.ensureLoaded();
+      await inventoryService.init();
+      inventoryService.assertWritable();
 
-    const index = this.orders.findIndex((o) => o.id === id);
-    if (index === -1) {
-      throw new Error(`Không tìm thấy đơn hàng mã ${id}`);
-    }
-
-    const existing = this.orders[index];
-    const items = (input.items || existing.items).map((it) => {
-      const qty = Math.max(1, Number(it.quantity) || 1);
-      const uPrice = Math.max(
-        0,
-        Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0
-      );
-      return {
-        productId: it.productId,
-        productName: it.productName.trim(),
-        productCategory: it.productCategory ? it.productCategory.trim() : undefined,
-        unit: it.unit ? it.unit.trim() : undefined,
-        unitPrice: uPrice,
-        originalPrice: it.originalPrice !== undefined ? Math.max(0, Number(it.originalPrice)) : uPrice,
-        customPrice: it.customPrice !== undefined ? Math.max(0, Number(it.customPrice)) : undefined,
-        quantity: qty,
-        lineTotal: qty * uPrice,
-        costPrice: it.costPrice !== undefined ? Math.max(0, Number(it.costPrice)) : undefined,
-      };
-    });
-
-    const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
-    const discountType = normalizeDiscountType(input.discountType ?? existing.discountType);
-    const discountValue = input.discountValue !== undefined ? input.discountValue : existing.discountValue;
-
-    const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
-      subtotal,
-      discountType,
-      discountValue
-    );
-
-    const hasCustomerUpdate =
-      input.customer !== undefined || input.customerName !== undefined;
-    const rawCustomerName =
-      input.customer?.name !== undefined
-        ? input.customer.name.trim()
-        : input.customerName !== undefined
-          ? input.customerName.trim()
-          : existing.customerName;
-    const customerName = getDisplayCustomerName(rawCustomerName);
-    const phone =
-      input.customer?.phone !== undefined
-        ? input.customer.phone.trim()
-        : input.phone !== undefined
-          ? input.phone.trim()
-          : existing.phone || '';
-    const address =
-      input.customer?.address !== undefined
-        ? input.customer.address.trim()
-        : input.address !== undefined
-          ? input.address.trim()
-          : existing.address || '';
-
-    let customerId = hasCustomerUpdate
-      ? input.customer?.id
-      : existing.customerId;
-    if (!customerId && !isUnnamedCustomer(customerName)) {
-      try {
-        const c = await customerService.findOrCreateCustomer(customerName, phone, address);
-        customerId = c.id;
-      } catch (err) {
-        console.warn('Could not auto-link customer:', err);
+      const index = this.orders.findIndex((o) => o.id === id);
+      if (index === -1) {
+        throw new Error(`Không tìm thấy đơn hàng mã ${id}`);
       }
-    }
 
-    // Sale timestamp (soldAt) is editable independently from immutable createdAt
-    let nextSoldAt: string | undefined = existing.soldAt;
-    if ('soldAt' in input) {
-      nextSoldAt = input.soldAt && input.soldAt.trim() ? input.soldAt.trim() : undefined;
-    }
-    const nextOrderDate =
-      (nextSoldAt ? extractDatePart(nextSoldAt) : '') ||
-      input.orderDate ||
-      existing.orderDate;
+      const existing = this.orders[index];
+      const items = (input.items || existing.items).map((it, itemIdx) => {
+        const qty = Math.max(1, Math.round(Number(it.quantity) || 1));
+        const uPrice = Math.max(
+          0,
+          Number(it.unitPrice ?? it.customPrice ?? it.originalPrice) || 0
+        );
+        // Preserve existing costPrice snapshot when item wasn't explicitly changed to another cost
+        const matchingExisting = existing.items[itemIdx];
+        const preservedCost =
+          it.costPrice !== undefined
+            ? Math.max(0, Number(it.costPrice))
+            : matchingExisting &&
+                matchingExisting.productId === it.productId &&
+                matchingExisting.productName === it.productName.trim()
+              ? matchingExisting.costPrice
+              : undefined;
 
-    const nextDeposit =
-      'deposit' in input
-        ? input.deposit !== undefined && !isNaN(Number(input.deposit))
-          ? Math.max(0, Number(input.deposit))
-          : undefined
-        : existing.deposit;
+        return {
+          productId: it.productId,
+          productName: it.productName.trim(),
+          productCategory: it.productCategory ? it.productCategory.trim() : undefined,
+          unit: it.unit ? it.unit.trim() : undefined,
+          unitPrice: uPrice,
+          originalPrice: it.originalPrice !== undefined ? Math.max(0, Number(it.originalPrice)) : uPrice,
+          customPrice: it.customPrice !== undefined ? Math.max(0, Number(it.customPrice)) : undefined,
+          quantity: qty,
+          lineTotal: qty * uPrice,
+          costPrice: preservedCost,
+        };
+      });
 
-    const nextStatus =
-      'status' in input
-        ? input.status && String(input.status).trim()
-          ? String(input.status).trim()
-          : undefined
-        : existing.status;
+      const subtotal = items.reduce((sum, it) => sum + it.lineTotal, 0);
+      const discountType = normalizeDiscountType(input.discountType ?? existing.discountType);
+      const discountValue = input.discountValue !== undefined ? input.discountValue : existing.discountValue;
 
-    const rawOrder: Record<string, unknown> = {
-      ...existing,
-      createdAt: existing.createdAt, // Always preserve original record creation timestamp
-      orderDate: nextOrderDate,
-      soldAt: nextSoldAt,
-      deliveryDate:
-        'deliveryDate' in input
-          ? input.deliveryDate && input.deliveryDate.trim()
-            ? input.deliveryDate.trim()
+      const { discountAmount, finalTotal } = calculateOrderDiscountAndTotal(
+        subtotal,
+        discountType,
+        discountValue
+      );
+
+      const hasCustomerUpdate =
+        input.customer !== undefined || input.customerName !== undefined;
+      const rawCustomerName =
+        input.customer?.name !== undefined
+          ? input.customer.name.trim()
+          : input.customerName !== undefined
+            ? input.customerName.trim()
+            : existing.customerName;
+      const customerName = getDisplayCustomerName(rawCustomerName);
+      const phone =
+        input.customer?.phone !== undefined
+          ? input.customer.phone.trim()
+          : input.phone !== undefined
+            ? input.phone.trim()
+            : existing.phone || '';
+      const address =
+        input.customer?.address !== undefined
+          ? input.customer.address.trim()
+          : input.address !== undefined
+            ? input.address.trim()
+            : existing.address || '';
+
+      // Sale timestamp (soldAt) is editable independently from immutable createdAt and stockTimestamp
+      let nextSoldAt: string | undefined = existing.soldAt;
+      if ('soldAt' in input) {
+        nextSoldAt = input.soldAt && input.soldAt.trim() ? input.soldAt.trim() : undefined;
+      }
+      const nextOrderDate =
+        (nextSoldAt ? extractDatePart(nextSoldAt) : '') ||
+        input.orderDate ||
+        existing.orderDate;
+
+      const nextDeposit =
+        'deposit' in input
+          ? input.deposit !== undefined && !isNaN(Number(input.deposit))
+            ? Math.max(0, Number(input.deposit))
             : undefined
-          : existing.deliveryDate,
-      customer: {
-        id: customerId,
-        name: customerName,
+          : existing.deposit;
+
+      const nextStatus =
+        'status' in input
+          ? input.status && String(input.status).trim()
+            ? String(input.status).trim()
+            : undefined
+          : existing.status;
+
+      const candidateRaw: Record<string, unknown> = {
+        ...existing,
+        createdAt: existing.createdAt, // Always preserve original record creation timestamp
+        stockTimestamp: existing.stockTimestamp, // Always preserve stock accounting timestamp
+        stockMode: existing.stockMode, // Always preserve stock accounting mode
+        orderDate: nextOrderDate,
+        soldAt: nextSoldAt,
+        deliveryDate:
+          'deliveryDate' in input
+            ? input.deliveryDate && input.deliveryDate.trim()
+              ? input.deliveryDate.trim()
+              : undefined
+            : existing.deliveryDate,
+        customer: {
+          id: hasCustomerUpdate ? input.customer?.id : existing.customerId,
+          name: customerName,
+          phone: phone || undefined,
+          address: address || undefined,
+        },
+        customerId: hasCustomerUpdate ? input.customer?.id : existing.customerId,
+        customerName,
         phone: phone || undefined,
         address: address || undefined,
-      },
-      customerId,
-      customerName,
-      phone: phone || undefined,
-      address: address || undefined,
-      note:
-        'note' in input
-          ? input.note && input.note.trim()
-            ? input.note.trim()
-            : undefined
-          : existing.note,
-      deposit: nextDeposit,
-      status: nextStatus,
-      discountNote:
-        'discountNote' in input
-          ? input.discountNote && input.discountNote.trim()
-            ? input.discountNote.trim()
-            : undefined
-          : existing.discountNote,
-      items,
-      subtotal,
-      discountType,
-      discountValue,
-      discountAmount,
-      finalTotal,
-      total: finalTotal,
-      updatedAt: new Date().toISOString(),
-    };
+        note:
+          'note' in input
+            ? input.note && input.note.trim()
+              ? input.note.trim()
+              : undefined
+            : existing.note,
+        deposit: nextDeposit,
+        status: nextStatus,
+        discountNote:
+          'discountNote' in input
+            ? input.discountNote && input.discountNote.trim()
+              ? input.discountNote.trim()
+              : undefined
+            : existing.discountNote,
+        items,
+        subtotal,
+        discountType,
+        discountValue,
+        discountAmount,
+        finalTotal,
+        total: finalTotal,
+        updatedAt: new Date().toISOString(),
+      };
 
-    const updated = normalizeOrder(rawOrder, index);
-    this.orders[index] = updated;
-    await storageService.saveOrders(this.orders);
-    return updated;
+      const candidateOrder = normalizeOrder(candidateRaw, index);
+
+      // Validate stock delta BEFORE persisting or mutating state
+      const products = await productService.getAllProducts();
+      inventoryService.validateOrderStockChange(existing, candidateOrder, this.orders, products);
+
+      let customerId = candidateOrder.customerId;
+      if (!customerId && !isUnnamedCustomer(customerName)) {
+        try {
+          const c = await customerService.findOrCreateCustomer(customerName, phone, address);
+          customerId = c.id;
+        } catch (err) {
+          console.warn('Could not auto-link customer:', err);
+        }
+      }
+
+      const updated = normalizeOrder(
+        {
+          ...candidateOrder,
+          customerId,
+          customer: {
+            ...candidateOrder.customer,
+            id: customerId,
+          },
+        },
+        index
+      );
+
+      const nextOrders = [...this.orders];
+      nextOrders[index] = updated;
+      await storageService.saveOrders(nextOrders);
+      this.orders = nextOrders;
+      return updated;
+    });
   }
 
   public async deleteOrder(id: string): Promise<boolean> {
-    await this.ensureLoaded();
+    return runStockTransaction(async () => {
+      await this.ensureLoaded();
+      await inventoryService.init();
+      inventoryService.assertWritable();
 
-    const index = this.orders.findIndex((o) => o.id === id);
-    if (index === -1) return false;
+      const index = this.orders.findIndex((o) => o.id === id);
+      if (index === -1) return false;
 
-    this.orders.splice(index, 1);
-    await storageService.saveOrders(this.orders);
-    return true;
+      const nextOrders = [...this.orders];
+      nextOrders.splice(index, 1);
+      await storageService.saveOrders(nextOrders);
+      this.orders = nextOrders;
+      return true;
+    });
   }
 
   /**
@@ -413,9 +485,12 @@ class OrderService {
   }
 
   public async replaceAllOrders(newOrders: Order[]): Promise<void> {
-    this.orders = newOrders.map((o, idx) => normalizeOrder(o as unknown as Record<string, unknown>, idx));
-    this.isInitialized = true;
-    await storageService.saveOrders(this.orders);
+    return runStockTransaction(async () => {
+      const normalized = newOrders.map((o, idx) => normalizeOrder(o as unknown as Record<string, unknown>, idx));
+      await storageService.saveOrders(normalized);
+      this.orders = normalized;
+      this.isInitialized = true;
+    });
   }
 }
 

@@ -1,10 +1,13 @@
 import { orderService } from '../services/orderService.ts';
 import { productService } from '../services/productService.ts';
 import { customerService } from '../services/customerService.ts';
+import { inventoryService } from '../services/inventoryService.ts';
+import { InsufficientStockError } from '../models/Inventory.ts';
 import {
   type Order,
   type OrderItem,
   type DiscountType,
+  type OrderStockMode,
   calculateOrderDiscountAndTotal,
   isUnnamedCustomer,
   normalizeDiscountType,
@@ -41,6 +44,7 @@ export class OrderFormPage {
   private discountNote = '';
   private depositInputValue = '';
   private selectedCustomerId?: string;
+  private excludeFromStock = false;
   private isDirty = false;
   private isSubmitting = false;
   private boundOutsideClick?: (e: MouseEvent) => void;
@@ -56,6 +60,7 @@ export class OrderFormPage {
   }
 
   public async render(): Promise<void> {
+    await inventoryService.init();
     this.availableProducts = await productService.getAllProducts();
     const allOrders = await orderService.getAllOrders();
 
@@ -124,7 +129,8 @@ export class OrderFormPage {
     const status = this.existingOrder?.status || '';
     const note = this.existingOrder?.note || '';
 
-    const hasLegacyExtra = Boolean(deliveryDate || status || this.depositInputValue !== '');
+    const hasLegacyExtra = Boolean(deliveryDate || status || this.depositInputValue !== '' || this.excludeFromStock);
+    const stockImpactBanner = this.renderOrderStockImpactBanner();
 
     this.container.innerHTML = `
       <div class="order-form-container">
@@ -154,6 +160,7 @@ export class OrderFormPage {
         </datalist>
 
         <form id="order-form" novalidate>
+          ${stockImpactBanner}
           <!-- Section 1: Sale Time & Customer (Optional) -->
           <div class="card order-form-card">
             <div class="form-card-title">
@@ -251,6 +258,7 @@ export class OrderFormPage {
 
             <div id="cart-items-container"></div>
             <div class="form-error" id="err-items" style="margin-top: 8px;"></div>
+            <div id="order-form-stock-shortcut" style="margin-top: 8px;"></div>
           </div>
 
           <!-- Section 3: Discount & Summary -->
@@ -390,6 +398,20 @@ export class OrderFormPage {
                 <span>Số tiền còn lại phải thu:</span>
                 <strong id="summary-remaining" class="tabular-num">0 ₫</strong>
               </div>
+
+              ${
+                !isEdit
+                  ? `
+                <label class="pos-stock-mode-check" style="margin-top: 12px;">
+                  <input type="checkbox" id="order-check-exclude-stock" ${this.excludeFromStock ? 'checked' : ''} />
+                  <span>
+                    <strong>Ghi bổ sung đơn cũ đã tính vào tồn</strong>
+                    <span class="pos-stock-mode-hint">Đơn vẫn vào sổ bán theo ngày bán, không trừ tồn kho lần nữa.</span>
+                  </span>
+                </label>
+              `
+                  : ''
+              }
             </details>
           </div>
 
@@ -398,7 +420,7 @@ export class OrderFormPage {
             <button type="button" class="btn btn-secondary" id="form-btn-cancel">
               Hủy bỏ
             </button>
-            <button type="submit" class="btn btn-primary btn-lg" id="form-btn-submit">
+            <button type="submit" class="btn btn-primary btn-lg" id="form-btn-submit" ${inventoryService.isCorrupted() ? 'disabled' : ''}>
               ${icons.check} <span>${isEdit ? 'Lưu thay đổi' : 'Lưu đơn hàng'}</span>
             </button>
           </div>
@@ -409,6 +431,33 @@ export class OrderFormPage {
     this.renderCartRows();
     this.updateCalculationSummary();
     this.attachEvents();
+  }
+
+  private renderOrderStockImpactBanner(): string {
+    if (inventoryService.isCorrupted()) {
+      return `
+        <div class="inventory-alert-banner is-error" role="alert" style="margin-bottom: 14px;">
+          <strong>Dữ liệu kho đang bị lỗi:</strong> Hệ thống tạm khóa lưu/sửa đơn để tránh lệch tồn kho.
+        </div>
+      `;
+    }
+    if (!this.existingOrder) return '';
+    const order = this.existingOrder;
+    let text = '';
+    if (order.status === 'cancelled') {
+      text = 'Đơn này đang ở trạng thái Đã hủy (không trừ tồn). Nếu chuyển lại sang hiệu lực, hệ thống sẽ kiểm tra và trừ tồn theo số lượng hiện tại.';
+    } else if (order.stockMode === 'excluded_opening') {
+      text = 'Đơn ghi bổ sung đã tính vào tồn — không trừ tồn kho khi lưu hoặc sửa số lượng.';
+    } else if (!order.stockTimestamp) {
+      text = 'Đơn cũ ghi trước khi bật theo dõi kho — giữ nguyên doanh số và không trừ vào tồn bắt đầu.';
+    } else {
+      text = 'Đơn có tham gia tính tồn kho cho các sản phẩm đã theo dõi tại thời điểm tạo đơn. Khi sửa số lượng, tồn kho sẽ tự động cộng/trừ đúng phần chênh lệch.';
+    }
+    return `
+      <div class="inventory-info-strip" style="margin-bottom: 14px;">
+        <strong>Tác động kho:</strong> ${escapeHtml(text)}
+      </div>
+    `;
   }
 
   private getCurrentHHmm(): string {
@@ -522,16 +571,23 @@ export class OrderFormPage {
 
         const matched = this.availableProducts.find((p) => p.name.toLowerCase() === name.toLowerCase());
         if (matched) {
+          const changedProduct = this.cartItems[idx].productId !== matched.id;
           this.cartItems[idx].productId = matched.id;
           this.cartItems[idx].productCategory = getProductCategoryLabel(matched);
-          if (!this.cartItems[idx].unit) {
+          if (changedProduct || !this.cartItems[idx].unit) {
             this.cartItems[idx].unit = getProductUnitLabel(matched) || undefined;
           }
-          if (!this.cartItems[idx].unitPrice || this.cartItems[idx].unitPrice === 0) {
+          if (changedProduct) {
+            this.cartItems[idx].costPrice = matched.costPrice;
+          }
+          if (!this.cartItems[idx].unitPrice || this.cartItems[idx].unitPrice === 0 || changedProduct) {
             this.cartItems[idx].unitPrice = matched.unitPrice;
             this.cartItems[idx].originalPrice = matched.unitPrice;
             this.cartItems[idx].lineTotal = this.cartItems[idx].quantity * matched.unitPrice;
           }
+        } else {
+          // Manual free-text line: clear productId so it stays outside inventory
+          this.cartItems[idx].productId = undefined;
         }
         this.renderCartRows();
         this.updateCalculationSummary();
@@ -786,6 +842,12 @@ export class OrderFormPage {
       this.updateCalculationSummary();
     });
 
+    const excludeStockCheck = this.container.querySelector('#order-check-exclude-stock') as HTMLInputElement | null;
+    excludeStockCheck?.addEventListener('change', () => {
+      this.excludeFromStock = excludeStockCheck.checked;
+      this.isDirty = true;
+    });
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       await this.handleSubmit(form);
@@ -903,6 +965,7 @@ export class OrderFormPage {
         deposit: depositVal,
         status: status || undefined,
         note: note || undefined,
+        stockMode: (!this.existingOrder && this.excludeFromStock ? 'excluded_opening' : undefined) as OrderStockMode | undefined,
       };
 
       if (this.existingOrder) {
@@ -919,6 +982,23 @@ export class OrderFormPage {
       }
       this.onNavigate('orders');
     } catch (err) {
+      if (err instanceof InsufficientStockError) {
+        const errItems = form.querySelector('#err-items') as HTMLElement | null;
+        if (errItems) errItems.textContent = err.message;
+        const shortcutWrap = form.querySelector('#order-form-stock-shortcut') as HTMLElement | null;
+        const firstShortage = err.shortages[0];
+        if (shortcutWrap && firstShortage) {
+          shortcutWrap.innerHTML = `
+            <div class="pos-stock-alert" role="alert">
+              <div class="pos-stock-alert-text">Bạn có thể nhập thêm hàng cho <strong>${escapeHtml(firstShortage.productName)}</strong> rồi quay lại cập nhật đơn.</div>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-orderform-restock">Nhập thêm</button>
+            </div>
+          `;
+          shortcutWrap.querySelector('#btn-orderform-restock')?.addEventListener('click', () => {
+            this.onNavigate('inventory', `new-receipt|${firstShortage.productId}`);
+          });
+        }
+      }
       toast.show('Lỗi lưu đơn hàng', err instanceof Error ? err.message : String(err), 'error');
       submitBtn.disabled = false;
       submitBtn.innerHTML = `${icons.check} <span>${this.existingOrder ? 'Lưu thay đổi' : 'Lưu đơn hàng'}</span>`;

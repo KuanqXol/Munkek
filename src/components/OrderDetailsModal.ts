@@ -7,6 +7,8 @@ import {
   getOrderPaymentSummary,
   isUnnamedCustomer,
 } from '../models/Order.ts';
+import { getOrderDeductedQuantities } from '../models/Inventory.ts';
+import { inventoryService } from '../services/inventoryService.ts';
 import {
   formatCurrency,
   formatDate,
@@ -16,6 +18,30 @@ import {
   escapeHtml,
 } from '../utils/formatters.ts';
 import { toast } from './Toast.ts';
+
+function getOrderStockImpactLabel(order: Order): string {
+  if (order.status === 'cancelled') {
+    return 'Không trừ tồn (đơn đã hủy)';
+  }
+  if (order.stockMode === 'excluded_opening') {
+    return 'Không trừ tồn (ghi bổ sung đơn cũ đã tính vào tồn)';
+  }
+  if (!order.stockTimestamp) {
+    return 'Không trừ tồn (đơn cũ ghi trước khi bật theo dõi kho)';
+  }
+  const tracked = inventoryService.getTrackedProductsMap();
+  const deducted = getOrderDeductedQuantities(order, tracked);
+  if (deducted.size === 0) {
+    return 'Không trừ tồn (các sản phẩm chưa theo dõi tồn tại mốc tạo đơn)';
+  }
+  const parts: string[] = [];
+  for (const [pid, qty] of deducted.entries()) {
+    const unit = tracked[pid]?.unit || '';
+    const lineName = order.items.find((it) => it.productId === pid)?.productName || pid;
+    parts.push(`${lineName} (−${qty}${unit ? ` ${unit}` : ''})`);
+  }
+  return `Có trừ tồn kho: ${parts.join(', ')}`;
+}
 
 export function showOrderDetailsModal(
   order: Order,
@@ -41,6 +67,7 @@ export function showOrderDetailsModal(
   const statusLabel = order.status ? ORDER_STATUS_LABELS[order.status] || order.status : '';
   const statusBadge = order.status ? ORDER_STATUS_BADGE_CLASSES[order.status] || 'badge-neutral' : '';
   const urgency = order.deliveryDate ? getDeliveryUrgency(order.deliveryDate, order.status) : null;
+  const stockImpactLabel = getOrderStockImpactLabel(order);
 
   overlay.innerHTML = `
     <div class="modal-card" style="max-width: 600px;">
@@ -237,6 +264,11 @@ export function showOrderDetailsModal(
         `
             : ''
         }
+
+        <div class="detail-extra-box" style="margin-top: 12px;">
+          <div class="detail-label" style="margin-bottom: 4px;">TÁC ĐỘNG TỒN KHO</div>
+          <div style="font-size: 13px; color: var(--text-secondary);">${escapeHtml(stockImpactLabel)}</div>
+        </div>
 
         <div class="detail-audit-line">
           Tạo bản ghi lúc: ${escapeHtml(formatDateTime(order.createdAt))}

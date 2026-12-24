@@ -9,6 +9,8 @@ import {
   normalizeProduct,
 } from '../models/Product.ts';
 import { storageService } from './storageService.ts';
+import { orderService } from './orderService.ts';
+import { inventoryService } from './inventoryService.ts';
 import { removeVietnameseTones } from '../utils/formatters.ts';
 
 class ProductService {
@@ -29,11 +31,11 @@ class ProductService {
     }
   }
 
-  private changeProducts<T extends Product | boolean>(change: (products: Product[]) => T): Promise<T> {
+  private changeProducts<T extends Product | boolean>(change: (products: Product[]) => T | Promise<T>): Promise<T> {
     const operation = this.pendingChange.then(async () => {
       await this.ensureLoaded();
       const products = [...this.products];
-      const result = change(products);
+      const result = await change(products);
       if (result !== false) {
         await storageService.saveProducts(products);
         this.products = products;
@@ -91,7 +93,11 @@ class ProductService {
     return Array.from(set);
   }
 
-  public generateNextId(type: ProductType = 'other', category?: string): string {
+  public generateNextId(
+    type: ProductType = 'other',
+    category?: string,
+    extraUsedIds?: ReadonlySet<string>
+  ): string {
     const catLower = (category || '').toLowerCase();
     let prefix = 'SP';
     if (type === 'box' || catLower.includes('hộp')) {
@@ -107,26 +113,52 @@ class ProductService {
     let max = 0;
     const regex = new RegExp(`^${prefix}-(\\d+)$`, 'i');
 
-    for (const p of this.products) {
-      const match = p.id.match(regex);
+    const scanId = (id: string) => {
+      const match = id.match(regex);
       if (match && match[1]) {
         const num = parseInt(match[1], 10);
         if (num > max) max = num;
+      }
+    };
+
+    for (const p of this.products) {
+      scanId(p.id);
+    }
+    if (extraUsedIds) {
+      for (const id of extraUsedIds) {
+        scanId(id);
       }
     }
     return `${prefix}-${String(max + 1).padStart(2, '0')}`;
   }
 
   public async addProduct(input: Partial<Product> & { name: string; unitPrice: number }): Promise<Product> {
-    return this.changeProducts((products) => {
+    return this.changeProducts(async (products) => {
+      await inventoryService.init();
+      const orders = await orderService.getAllOrders();
+      const referencedIds = inventoryService.getAllReferencedProductIds(orders);
+      for (const p of products) referencedIds.add(p.id);
+
       const cleanCategory = input.category?.trim() || undefined;
       const cleanUnit = input.unit?.trim() || undefined;
       const resolvedType = input.type || (cleanCategory ? inferProductTypeFromCategory(cleanCategory, 'other') : undefined);
 
+      let chosenId: string;
+      if (input.id && input.id.trim()) {
+        chosenId = input.id.trim();
+        if (referencedIds.has(chosenId)) {
+          throw new Error(
+            `Mã sản phẩm "${chosenId}" đã tồn tại hoặc đang được tham chiếu trong đơn hàng / lịch sử kho. Vui lòng dùng mã khác.`
+          );
+        }
+      } else {
+        chosenId = this.generateNextId(resolvedType || 'other', cleanCategory, referencedIds);
+      }
+
       const newProduct: Product = normalizeProduct(
         {
           ...input,
-          id: input.id || this.generateNextId(resolvedType || 'other', cleanCategory),
+          id: chosenId,
           name: input.name.trim(),
           unitPrice: Math.max(0, Number(input.unitPrice) || 0),
           costPrice:
@@ -153,15 +185,29 @@ class ProductService {
   }
 
   public async updateProduct(id: string, input: Partial<Product>): Promise<Product> {
-    return this.changeProducts((products) => {
+    return this.changeProducts(async (products) => {
       const index = products.findIndex((p) => p.id === id);
       if (index === -1) {
         throw new Error(`Không tìm thấy sản phẩm có mã ${id}`);
       }
 
+      await inventoryService.init();
       const existing = products[index];
+      const trackedCfg = inventoryService.getTrackingConfig(id);
       const nextCategory = input.category !== undefined ? (input.category.trim() || undefined) : existing.category;
-      const nextUnit = input.unit !== undefined ? (input.unit.trim() || undefined) : existing.unit;
+      const requestedUnit = input.unit !== undefined ? (input.unit.trim() || undefined) : existing.unit;
+
+      if (trackedCfg && input.unit !== undefined) {
+        const currentEffectiveUnit = trackedCfg.unit || getProductUnitLabel(existing, '');
+        const nextEffectiveUnit = requestedUnit || getProductUnitLabel({ ...existing, unit: requestedUnit }, '');
+        if (nextEffectiveUnit !== currentEffectiveUnit) {
+          throw new Error(
+            `Không thể đổi đơn vị của "${existing.name}" (đang cố định là "${currentEffectiveUnit || 'không có đơn vị'}") vì sản phẩm đã theo dõi tồn kho. Nếu đổi quy cách đếm, hãy tạo mã sản phẩm mới.`
+          );
+        }
+      }
+
+      const nextUnit = trackedCfg ? (trackedCfg.unit || existing.unit) : requestedUnit;
 
       const merged: Record<string, unknown> = {
         ...existing,
@@ -195,9 +241,18 @@ class ProductService {
   }
 
   public async deleteProduct(id: string): Promise<boolean> {
-    return this.changeProducts((products) => {
+    return this.changeProducts(async (products) => {
       const index = products.findIndex((product) => product.id === id);
       if (index === -1) return false;
+
+      await inventoryService.init();
+      const orders = await orderService.getAllOrders();
+      if (inventoryService.hasProductReferences(id, orders)) {
+        throw new Error(
+          `Sản phẩm "${products[index].name}" (${id}) đã có đơn hàng, phiếu nhập hoặc lịch sử tồn kho nên không thể xóa hẳn. Vui lòng dùng thao tác "Ẩn khỏi Tạo đơn".`
+        );
+      }
+
       products.splice(index, 1);
       return true;
     });

@@ -1,7 +1,13 @@
 import { productService } from '../services/productService.ts';
 import { orderService } from '../services/orderService.ts';
 import { customerService } from '../services/customerService.ts';
+import { inventoryService } from '../services/inventoryService.ts';
 import { imageService, showProductPhotos } from '../services/imageService.ts';
+import {
+  type ProductStockSummary,
+  InsufficientStockError,
+  formatStockQuantity,
+} from '../models/Inventory.ts';
 import {
   type Product,
   PRODUCT_IMAGE_PRESETS,
@@ -10,11 +16,27 @@ import {
   getProductImagePreset,
   getProductUnitLabel,
 } from '../models/Product.ts';
-import type { OrderItem, DiscountType } from '../models/Order.ts';
+import type { OrderItem, DiscountType, OrderStockMode } from '../models/Order.ts';
 import type { Customer } from '../models/Customer.ts';
 import { formatCurrency, escapeHtml, removeVietnameseTones } from '../utils/formatters.ts';
 import { icons } from '../utils/icons.ts';
 import { toast } from '../components/Toast.ts';
+
+interface PosDraftState {
+  cart: Array<[string, number]>;
+  discountType: DiscountType;
+  discountValue: number;
+  customerName: string;
+  customerPhone: string;
+  customerAddress: string;
+  orderNote: string;
+  selectedCustomerId?: string;
+  showCustomerDetails: boolean;
+  excludeFromStock: boolean;
+}
+
+// Preserved across navigation so shopkeeper can restock in Kho hàng and return with cart intact
+let savedPosDraft: PosDraftState | null = null;
 
 function getCategoryBadgeTone(category: string): string {
   const clean = removeVietnameseTones(category);
@@ -31,6 +53,7 @@ export class MainPosPage {
   private onNavigate: (page: string, param?: string) => void;
 
   private products: Product[] = [];
+  private stockSummaries: Map<string, ProductStockSummary> = new Map();
   private resolvedImages: Map<string, string> = new Map();
   private brokenImageIds: Set<string> = new Set();
 
@@ -46,12 +69,16 @@ export class MainPosPage {
   private discountType: DiscountType = 'none';
   private discountValue = 0;
 
-  // Optional customer state
+  // Optional customer & stock mode state
   private customerName = '';
   private customerPhone = '';
   private customerAddress = '';
   private orderNote = '';
   private selectedCustomerId?: string;
+  private excludeFromStock = false;
+
+  // Stock shortage notice (inline near cart/CTA with quick restock link)
+  private stockNotice: { message: string; productId?: string; productName?: string } | null = null;
 
   // UI state
   private isSubmitting = false;
@@ -65,14 +92,54 @@ export class MainPosPage {
   ) {
     this.container = container;
     this.onNavigate = onNavigate;
+
+    if (savedPosDraft) {
+      this.cart = new Map(savedPosDraft.cart);
+      this.discountType = savedPosDraft.discountType;
+      this.discountValue = savedPosDraft.discountValue;
+      this.customerName = savedPosDraft.customerName;
+      this.customerPhone = savedPosDraft.customerPhone;
+      this.customerAddress = savedPosDraft.customerAddress;
+      this.orderNote = savedPosDraft.orderNote;
+      this.selectedCustomerId = savedPosDraft.selectedCustomerId;
+      this.showCustomerDetails = savedPosDraft.showCustomerDetails;
+      this.excludeFromStock = savedPosDraft.excludeFromStock;
+    }
+
     if (initialCustomerName) {
       this.customerName = initialCustomerName.trim();
       this.showCustomerDetails = true;
     }
   }
 
+  private persistDraft(): void {
+    if (
+      this.cart.size === 0 &&
+      !this.customerName.trim() &&
+      !this.orderNote.trim() &&
+      !this.excludeFromStock
+    ) {
+      savedPosDraft = null;
+      return;
+    }
+    savedPosDraft = {
+      cart: Array.from(this.cart.entries()),
+      discountType: this.discountType,
+      discountValue: this.discountValue,
+      customerName: this.customerName,
+      customerPhone: this.customerPhone,
+      customerAddress: this.customerAddress,
+      orderNote: this.orderNote,
+      selectedCustomerId: this.selectedCustomerId,
+      showCustomerDetails: this.showCustomerDetails,
+      excludeFromStock: this.excludeFromStock,
+    };
+  }
+
   public async render(): Promise<void> {
+    await inventoryService.init();
     this.products = await productService.getVisibleProducts();
+    this.stockSummaries = await inventoryService.getAllStockSummaries(this.products);
     this.resolvedImages.clear();
     this.brokenImageIds.clear();
 
@@ -293,8 +360,25 @@ export class MainPosPage {
                     value="${escapeHtml(this.orderNote)}"
                   />
                 </div>
+
+                <label class="pos-stock-mode-check">
+                  <input type="checkbox" id="pos-check-exclude-stock" ${this.excludeFromStock ? 'checked' : ''} />
+                  <span>
+                    <strong>Ghi bổ sung đơn cũ đã tính vào tồn</strong>
+                    <span class="pos-stock-mode-hint">Vẫn ghi vào sổ bán, không trừ tồn kho lần nữa.</span>
+                  </span>
+                </label>
               </div>
             </div>
+
+            ${
+              inventoryService.isCorrupted()
+                ? `<div class="pos-stock-alert is-error" role="alert">
+                     <strong>Dữ liệu kho đang lỗi:</strong> Tạm khóa lưu đơn để tránh sai lệch tồn. Mở <em>Kho hàng</em> hoặc <em>Dữ liệu &amp; Cài đặt</em> để kiểm tra.
+                   </div>`
+                : ''
+            }
+            <div id="pos-stock-notice-wrap"></div>
 
             <!-- Primary Submit CTA -->
             <div class="pos-action-btn-wrap">
@@ -370,10 +454,12 @@ export class MainPosPage {
         const preset = PRODUCT_IMAGE_PRESETS[getProductImagePreset(p)];
         const unitLabel = getProductUnitLabel(p);
         const specialtyMeta = formatProductSpecialtyMeta(p);
+        const stock = this.stockSummaries.get(p.id);
+        const stockLineHtml = this.renderCardStockLine(stock);
 
         return `
           <article
-            class="pos-product-card ${catTone} ${isSelected ? 'selected' : ''}"
+            class="pos-product-card ${catTone} ${isSelected ? 'selected' : ''} ${stock?.tracked && stock.status === 'out_of_stock' ? 'is-out-of-stock' : ''}"
             data-product-id="${escapeHtml(p.id)}"
           >
             <div class="pos-card-media">
@@ -398,6 +484,7 @@ export class MainPosPage {
                   ? `<div class="pos-card-meta">${escapeHtml(specialtyMeta.join(' • '))}</div>`
                   : ''
               }
+              ${stockLineHtml}
             </div>
 
             <div class="pos-card-bottom">
@@ -426,7 +513,33 @@ export class MainPosPage {
     this.attachCardFooterEvents(gridContainer);
   }
 
+  private renderCardStockLine(stock?: ProductStockSummary): string {
+    if (!stock || !stock.tracked || stock.currentStock === null) return '';
+    const qtyText = formatStockQuantity(stock.currentStock, stock.unit);
+    if (stock.status === 'out_of_stock') {
+      return `<div class="pos-card-stock is-out">Hết hàng (0${stock.unit ? ` ${escapeHtml(stock.unit)}` : ''})</div>`;
+    }
+    if (stock.status === 'low_stock') {
+      return `<div class="pos-card-stock is-low">Sắp hết · còn ${escapeHtml(qtyText)}</div>`;
+    }
+    return `<div class="pos-card-stock">Còn ${escapeHtml(qtyText)}</div>`;
+  }
+
   private renderCardActionControls(p: Product, qty: number): string {
+    const stock = this.stockSummaries.get(p.id);
+    if (qty === 0 && !this.excludeFromStock && stock?.tracked && (stock.currentStock ?? 0) <= 0) {
+      return `
+        <button
+          type="button"
+          class="btn btn-secondary btn-sm pos-card-restock-btn"
+          data-restock-id="${escapeHtml(p.id)}"
+          aria-label="Nhập thêm ${escapeHtml(p.name)}"
+          title="Hết tồn kho — mở phiếu nhập cho sản phẩm này"
+        >
+          Nhập thêm
+        </button>
+      `;
+    }
     if (qty === 0) {
       return `
         <button
@@ -480,6 +593,17 @@ export class MainPosPage {
         if (id) this.decrementProduct(id);
       });
     });
+
+    scope.querySelectorAll('.pos-card-restock-btn').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = (btn as HTMLElement).getAttribute('data-restock-id');
+        if (id) {
+          this.persistDraft();
+          this.onNavigate('inventory', `new-receipt|${id}|return:pos`);
+        }
+      });
+    });
   }
 
   private getFilteredProducts(): Product[] {
@@ -510,8 +634,23 @@ export class MainPosPage {
 
   private incrementProduct(productId: string): void {
     const current = this.cart.get(productId) || 0;
-    this.cart.set(productId, current + 1);
+    const requested = current + 1;
+    const prod = this.products.find((p) => p.id === productId);
+    const stock = this.stockSummaries.get(productId);
+
+    if (!this.excludeFromStock && stock?.tracked && stock.currentStock !== null && requested > stock.currentStock) {
+      const unitSuffix = stock.unit ? ` ${stock.unit}` : '';
+      const msg = `"${prod?.name || productId}" chỉ còn ${stock.currentStock}${unitSuffix}, không đủ cho yêu cầu ${requested}${unitSuffix}.`;
+      this.stockNotice = { message: msg, productId, productName: prod?.name || productId };
+      this.renderStockNotice();
+      toast.show('Không đủ tồn kho', msg, 'warning');
+      return;
+    }
+
+    this.stockNotice = null;
+    this.cart.set(productId, requested);
     this.lastTouchedProductId = productId;
+    this.persistDraft();
     this.updateCardUi(productId);
     this.updateSummaryPanel();
   }
@@ -525,6 +664,8 @@ export class MainPosPage {
       this.cart.set(productId, current - 1);
       this.lastTouchedProductId = productId;
     }
+    this.stockNotice = null;
+    this.persistDraft();
     this.updateCardUi(productId);
     this.updateSummaryPanel();
   }
@@ -537,8 +678,38 @@ export class MainPosPage {
       this.cart.set(productId, qty);
       this.lastTouchedProductId = productId;
     }
+    this.stockNotice = null;
+    this.persistDraft();
     this.updateCardUi(productId);
     this.updateSummaryPanel();
+  }
+
+  private renderStockNotice(): void {
+    const wrap = this.container.querySelector('#pos-stock-notice-wrap');
+    if (!wrap) return;
+    if (!this.stockNotice) {
+      wrap.innerHTML = '';
+      return;
+    }
+    wrap.innerHTML = `
+      <div class="pos-stock-alert" role="alert">
+        <div class="pos-stock-alert-text">${escapeHtml(this.stockNotice.message)}</div>
+        ${
+          this.stockNotice.productId
+            ? `<button type="button" class="btn btn-secondary btn-sm pos-notice-restock-btn" data-id="${escapeHtml(this.stockNotice.productId)}">
+                 Nhập thêm
+               </button>`
+            : ''
+        }
+      </div>
+    `;
+    wrap.querySelector('.pos-notice-restock-btn')?.addEventListener('click', (e) => {
+      const pid = (e.currentTarget as HTMLElement).getAttribute('data-id');
+      if (pid) {
+        this.persistDraft();
+        this.onNavigate('inventory', `new-receipt|${pid}|return:pos`);
+      }
+    });
   }
 
   private updateCardUi(productId: string): void {
@@ -715,8 +886,10 @@ export class MainPosPage {
     }
 
     if (createBtn) {
-      createBtn.disabled = items.length === 0 || this.isSubmitting;
+      createBtn.disabled = items.length === 0 || this.isSubmitting || inventoryService.isCorrupted();
     }
+
+    this.renderStockNotice();
 
     // Sync active highlight on quick discount chips strictly to current discountValue
     this.container.querySelectorAll('#pos-quick-chips .quick-chip').forEach((chip) => {
@@ -804,6 +977,8 @@ export class MainPosPage {
       this.lastTouchedProductId = null;
       this.discountType = 'none';
       this.discountValue = 0;
+      this.stockNotice = null;
+      this.persistDraft();
       this.renderLayout();
       this.renderProductsGrid();
       this.updateSummaryPanel();
@@ -911,6 +1086,16 @@ export class MainPosPage {
 
     noteInput?.addEventListener('input', () => {
       this.orderNote = noteInput.value;
+      this.persistDraft();
+    });
+
+    const excludeStockCheck = this.container.querySelector('#pos-check-exclude-stock') as HTMLInputElement | null;
+    excludeStockCheck?.addEventListener('change', () => {
+      this.excludeFromStock = excludeStockCheck.checked;
+      this.stockNotice = null;
+      this.persistDraft();
+      this.renderProductsGrid();
+      this.updateSummaryPanel();
     });
 
     if (this.boundOutsideClick) {
@@ -1031,6 +1216,8 @@ export class MainPosPage {
         createBtn.innerHTML = `<span>Đang lưu đơn...</span>`;
       }
 
+      const stockMode: OrderStockMode = this.excludeFromStock ? 'excluded_opening' : 'standard';
+
       const newOrder = await orderService.addOrder({
         items: orderItems,
         discountType: this.discountType,
@@ -1047,6 +1234,7 @@ export class MainPosPage {
             }
           : undefined,
         note: this.orderNote.trim() || undefined,
+        stockMode,
       });
 
       toast.show(
@@ -1065,10 +1253,24 @@ export class MainPosPage {
       this.orderNote = '';
       this.selectedCustomerId = undefined;
       this.showCustomerDetails = false;
+      this.excludeFromStock = false;
+      this.stockNotice = null;
+      savedPosDraft = null;
 
       await this.render();
     } catch (err) {
       console.error('Lỗi khi tạo đơn hàng:', err);
+      if (err instanceof InsufficientStockError) {
+        const firstShortage = err.shortages[0];
+        this.stockNotice = {
+          message: err.message,
+          productId: firstShortage?.productId,
+          productName: firstShortage?.productName,
+        };
+        this.stockSummaries = await inventoryService.getAllStockSummaries(this.products);
+        this.renderProductsGrid();
+        this.renderStockNotice();
+      }
       toast.show('Lỗi lưu đơn', err instanceof Error ? err.message : String(err), 'error');
       if (createBtn) {
         createBtn.disabled = false;
