@@ -13,6 +13,7 @@ import {
 } from '../models/Product.ts';
 import { orderService } from './orderService.ts';
 import { productService } from './productService.ts';
+import { inventoryService } from './inventoryService.ts';
 import { isTauriEnvironment, storageService } from './storageService.ts';
 import { getTodayString, formatDate, formatSoldDateTime } from '../utils/formatters.ts';
 
@@ -435,9 +436,18 @@ class BackupService {
   }
 
   /**
-   * Restore from raw JSON string with full validation and mandatory auto safety backup
+   * Restore from raw JSON string with full validation, inventory protection, and mandatory auto safety backup
    */
   public async restoreFromJsonContent(rawJson: string): Promise<BackupResult> {
+    await inventoryService.init();
+    if (inventoryService.isCorrupted() || inventoryService.hasTrackedProducts() || inventoryService.hasInventoryData()) {
+      return {
+        success: false,
+        message:
+          'Không thể ghi đè đơn hàng từ bản sao lưu chỉ chứa đơn (JSON) khi vùng dữ liệu đang theo dõi kho hàng, vì sẽ làm sai lệch số tồn. Hãy sao lưu/khôi phục trọn bộ thư mục dữ liệu (gồm orders.json, products.json, customers.json, inventory.json và images/), hoặc mở một thư mục dữ liệu riêng để xem/phục hồi bản JSON đơn cũ.',
+      };
+    }
+
     const validation = this.validateBackupContent(rawJson);
     if (!validation.isValid) {
       return {

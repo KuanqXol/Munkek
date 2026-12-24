@@ -1,9 +1,10 @@
 import { version } from '../../package.json' with { type: 'json' };
 import { backupService } from '../services/backupService.ts';
-import { storageService } from '../services/storageService.ts';
+import { isTauriEnvironment, storageService } from '../services/storageService.ts';
 import { orderService } from '../services/orderService.ts';
 import { productService } from '../services/productService.ts';
 import { customerService } from '../services/customerService.ts';
+import { inventoryService } from '../services/inventoryService.ts';
 import { updateService } from '../services/updateService.ts';
 import { toast } from '../components/Toast.ts';
 import { showConfirmModal } from '../components/ConfirmModal.ts';
@@ -19,16 +20,37 @@ export class SettingsPage {
   }
 
   public async render(): Promise<void> {
+    await inventoryService.init();
     const dataFolderPath = storageService.getDataFolderPath();
-    const orders = await orderService.getAllOrders();
-    const products = await productService.getAllProducts();
-    const customers = await customerService.getAllCustomers();
+    const [orders, products, customers, activeReceipts] = await Promise.all([
+      orderService.getAllOrders(),
+      productService.getAllProducts(),
+      customerService.getAllCustomers(),
+      inventoryService.getAllReceipts({ status: 'active' }),
+    ]);
+    const trackedCount = Object.keys(inventoryService.getTrackedProductsMap()).length;
+    const isInventoryActive = inventoryService.hasInventoryData();
+    const isInventoryCorrupted = inventoryService.isCorrupted();
+    const isDesktop = isTauriEnvironment();
 
     this.container.innerHTML = `
       <div style="max-width: 840px; margin: 0 auto; padding-bottom: 36px;">
+        ${
+          isInventoryCorrupted
+            ? `
+          <div class="inventory-alert-banner is-error" role="alert" style="margin-bottom: 16px;">
+            <strong>Tệp kho hàng (inventory.json) đang bị lỗi:</strong> ${escapeHtml(inventoryService.getErrorMessage())}
+            <div class="inventory-alert-sub">
+              MunKek giữ nguyên tệp gốc và tạm khóa thao tác ảnh hưởng tồn kho. Bạn có thể kiểm tra tệp trong thư mục dữ liệu hoặc mở một thư mục dữ liệu dự phòng khác.
+            </div>
+          </div>
+        `
+            : ''
+        }
+
         <!-- Section 1: Data Location & Safety -->
         <div class="card" style="margin-bottom: 20px;">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; flex-wrap: wrap;">
             <div style="display: flex; align-items: center; gap: 10px;">
               <div style="color: var(--primary); display: flex;">${icons.folder}</div>
               <div>
@@ -36,13 +58,14 @@ export class SettingsPage {
                   Thư mục lưu trữ dữ liệu
                 </h3>
                 <p style="font-size: 12px; color: var(--text-muted);">
-                  Nơi lưu trữ danh sách đơn hàng, danh mục bánh, khách hàng và hình ảnh
+                  Lưu đồng bộ orders.json, products.json, customers.json, inventory.json và thư mục images/
                 </p>
               </div>
             </div>
 
-            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: #15803d; background: #dcfce7; padding: 4px 10px; border-radius: var(--radius-full);">
-              <span class="status-dot"></span> Đang kết nối tốt
+            <span style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; color: ${isInventoryCorrupted ? '#b4232c' : '#15803d'}; background: ${isInventoryCorrupted ? '#fdeeee' : '#dcfce7'}; padding: 4px 10px; border-radius: var(--radius-full);">
+              <span class="status-dot" style="${isInventoryCorrupted ? 'background: #b4232c;' : ''}"></span>
+              ${isInventoryCorrupted ? 'Cần kiểm tra tệp kho' : 'Đang kết nối tốt'}
             </span>
           </div>
 
@@ -56,32 +79,42 @@ export class SettingsPage {
                 ${escapeHtml(dataFolderPath)}
               </div>
             </div>
-            <button class="btn btn-secondary btn-sm" id="btn-pick-data-folder" style="white-space: nowrap;">
-              <span>📂</span> Đổi thư mục lưu trữ
-            </button>
+            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+              <button class="btn btn-secondary btn-sm" id="btn-migrate-data-folder" type="button" ${!isDesktop ? 'disabled title="Chỉ dùng trên bản máy tính Windows"' : ''}>
+                Chuyển &amp; sao chép sang thư mục mới
+              </button>
+              <button class="btn btn-secondary btn-sm" id="btn-pick-data-folder" type="button" ${!isDesktop ? 'disabled title="Chỉ dùng trên bản máy tính Windows"' : ''}>
+                Mở thư mục dữ liệu khác
+              </button>
+            </div>
           </div>
 
           <!-- Storage Statistics -->
-          <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 14px;">
-            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 14px; text-align: center;">
-              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Tổng đơn hàng</div>
-              <div style="font-size: 18px; font-weight: 800; color: var(--primary);">${orders.length}</div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; margin-bottom: 14px;">
+            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Đơn hàng</div>
+              <div style="font-size: 18px; font-weight: 800; color: var(--primary);" class="tabular-num">${orders.length}</div>
             </div>
-            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 14px; text-align: center;">
-              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Sản phẩm bánh</div>
-              <div style="font-size: 18px; font-weight: 800; color: var(--text-primary);">${products.length}</div>
+            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Sản phẩm</div>
+              <div style="font-size: 18px; font-weight: 800; color: var(--text-primary);" class="tabular-num">${products.length}</div>
             </div>
-            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 14px; text-align: center;">
-              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Hồ sơ khách hàng</div>
-              <div style="font-size: 18px; font-weight: 800; color: var(--accent);">${customers.length}</div>
+            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Theo dõi tồn</div>
+              <div style="font-size: 18px; font-weight: 800; color: var(--success);" class="tabular-num">${trackedCount}</div>
+            </div>
+            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Phiếu nhập</div>
+              <div style="font-size: 18px; font-weight: 800; color: var(--text-primary);" class="tabular-num">${activeReceipts.length}</div>
+            </div>
+            <div style="background: #fff; border: 1px solid var(--border-color); border-radius: var(--radius-sm); padding: 10px 12px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">Khách hàng</div>
+              <div style="font-size: 18px; font-weight: 800; color: var(--accent);" class="tabular-num">${customers.length}</div>
             </div>
           </div>
 
-          <div style="background: #ecfdf5; border: 1px solid #d1fae5; border-radius: var(--radius-sm); padding: 10px 14px; font-size: 12px; color: #047857; display: flex; align-items: flex-start; gap: 8px; line-height: 1.5;">
-            <span style="font-size: 14px;">🛡️</span>
-            <div>
-              <strong>Bảo toàn dữ liệu khi cập nhật:</strong> Dữ liệu của bạn được lưu độc lập tại thư mục trên. Mỗi khi bạn tải bản cài đặt mới của MunKek từ GitHub, dữ liệu của bạn hoàn toàn nguyên vẹn và không bao giờ bị ghi đè hay mất đi.
-            </div>
+          <div style="background: #ecfdf5; border: 1px solid #d1fae5; border-radius: var(--radius-sm); padding: 10px 14px; font-size: 12px; color: #047857; line-height: 1.55;">
+            <strong>Sao lưu trọn bộ kho hàng &amp; ảnh:</strong> Để bảo vệ đầy đủ cả sổ đơn, sản phẩm, ảnh riêng và tồn kho, hãy sao chép nguyên thư mục dữ liệu ở trên (gồm <code>orders.json</code>, <code>products.json</code>, <code>customers.json</code>, <code>inventory.json</code> và <code>images/</code>) sang USB hoặc ổ đĩa dự phòng. Khi cần chuyển thư mục, dùng nút <strong>Chuyển &amp; sao chép sang thư mục mới</strong> để kiểm tra bản đích trước khi chuyển.
           </div>
         </div>
 
@@ -106,11 +139,11 @@ export class SettingsPage {
                   Báo cáo Đơn hàng (${orders.length} đơn)
                 </div>
                 <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-bottom: 12px;">
-                  Xuất toàn bộ danh sách đơn bánh, khách hàng, số điện thoại, chi tiết món, giảm giá và thành tiền ra Excel.
+                  Xuất toàn bộ danh sách đơn hàng, khách hàng, chi tiết sản phẩm, giảm giá và thành tiền ra Excel.
                 </p>
               </div>
-              <button class="btn btn-secondary" id="btn-export-orders-csv" style="width: 100%;">
-                <span>📥</span> Xuất đơn hàng ra Excel
+              <button class="btn btn-secondary" id="btn-export-orders-csv" style="width: 100%;" type="button">
+                Xuất đơn hàng ra Excel
               </button>
             </div>
 
@@ -124,22 +157,22 @@ export class SettingsPage {
                 </p>
               </div>
               <button class="btn btn-secondary" id="btn-export-products-csv" style="width: 100%;" type="button">
-                <span>📥</span> Xuất danh mục ra Excel
+                Xuất danh mục ra Excel
               </button>
             </div>
           </div>
         </div>
 
-        <!-- Section 3: Safe Backup & Restore -->
+        <!-- Section 3: Orders-only JSON Backup & Restore -->
         <div class="card" style="margin-bottom: 20px;">
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px;">
             <div style="color: var(--primary); display: flex;">${icons.cash}</div>
             <div>
               <h3 style="font-size: 16px; font-weight: 700; color: var(--text-primary);">
-                Sao lưu & Phục hồi dữ liệu
+                Sao lưu đơn hàng (JSON)
               </h3>
               <p style="font-size: 12px; color: var(--text-muted);">
-                Lưu trữ bản sao lưu an toàn hoặc phục hồi dữ liệu khi chuyển sang máy tính mới
+                File JSON chỉ chứa danh sách đơn hàng — muốn khôi phục cả tồn kho, hãy sao lưu nguyên thư mục dữ liệu ở mục trên
               </p>
             </div>
           </div>
@@ -149,29 +182,33 @@ export class SettingsPage {
             <div style="border: 1px solid var(--border-color); border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between; background: #ffffff;">
               <div>
                 <div style="font-size: 14px; font-weight: 700; color: var(--text-primary); margin-bottom: 4px;">
-                  Tạo bản sao lưu an toàn
+                  Sao lưu đơn hàng
                 </div>
                 <p style="font-size: 12px; color: var(--text-muted); line-height: 1.5; margin-bottom: 12px;">
-                  Lưu trữ toàn bộ đơn hàng thành một file duy nhất để cất giữ vào USB hoặc gửi qua Zalo/Email.
+                  Xuất toàn bộ danh sách đơn hàng ra một file JSON riêng để lưu trữ nhanh hoặc gửi đối chiếu.
                 </p>
               </div>
-              <button class="btn btn-secondary" id="btn-backup-json" style="width: 100%;">
-                <span>💾</span> Tạo bản sao lưu ngay
+              <button class="btn btn-secondary" id="btn-backup-json" style="width: 100%;" type="button">
+                Tạo bản sao lưu đơn hàng
               </button>
             </div>
 
-            <!-- Restore with Auto Safeguard -->
-            <div style="border: 1px dashed #d97706; background: #fffbeb; border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between;">
+            <!-- Restore with Inventory Guard -->
+            <div style="border: 1px dashed ${isInventoryActive ? 'var(--border-color)' : '#d97706'}; background: ${isInventoryActive ? 'var(--bg-surface-muted)' : '#fffbeb'}; border-radius: var(--radius-md); padding: 14px; display: flex; flex-direction: column; justify-content: space-between;">
               <div>
-                <div style="font-size: 14px; font-weight: 700; color: #92400e; margin-bottom: 4px;">
-                  Phục hồi từ bản sao lưu
+                <div style="font-size: 14px; font-weight: 700; color: ${isInventoryActive ? 'var(--text-primary)' : '#92400e'}; margin-bottom: 4px;">
+                  Phục hồi đơn hàng từ JSON
                 </div>
-                <p style="font-size: 12px; color: #78350f; line-height: 1.5; margin-bottom: 12px;">
-                  Nạp lại đơn hàng từ file sao lưu trước đó. Hệ thống sẽ <strong>tự động tạo bản sao lưu an toàn</strong> dữ liệu hiện tại trước khi phục hồi.
+                <p style="font-size: 12px; color: ${isInventoryActive ? 'var(--text-secondary)' : '#78350f'}; line-height: 1.5; margin-bottom: 12px;">
+                  ${
+                    isInventoryActive
+                      ? 'Đang khóa ghi đè đơn hàng từ file JSON chỉ chứa đơn vì thư mục hiện tại đang theo dõi kho hàng. Để xem hoặc phục hồi bản JSON cũ, hãy dùng <strong>Mở thư mục dữ liệu khác</strong> (chọn một thư mục trống riêng) rồi nạp file tại đó.'
+                      : 'Nạp lại đơn hàng từ file sao lưu đơn hàng trước đó. Hệ thống sẽ <strong>tự động tạo bản sao lưu an toàn</strong> dữ liệu hiện tại trước khi phục hồi.'
+                  }
                 </p>
               </div>
-              <button class="btn btn-primary" id="btn-restore-json" style="width: 100%;">
-                <span>🔄</span> Chọn file phục hồi
+              <button class="btn ${isInventoryActive ? 'btn-secondary' : 'btn-primary'}" id="btn-restore-json" style="width: 100%;" type="button" ${isInventoryActive ? 'disabled' : ''}>
+                ${isInventoryActive ? 'Đang khóa khi bật theo dõi kho' : 'Chọn file phục hồi đơn hàng'}
               </button>
             </div>
           </div>
@@ -194,8 +231,8 @@ export class SettingsPage {
               </div>
             </div>
 
-            <button class="btn btn-secondary" id="btn-check-update">
-              <span>🔄</span> Kiểm tra bản cập nhật mới
+            <button class="btn btn-secondary" id="btn-check-update" type="button">
+              Kiểm tra bản cập nhật mới
             </button>
           </div>
         </div>
@@ -205,22 +242,59 @@ export class SettingsPage {
     this.attachEvents();
   }
 
+  private async reloadAllServices(): Promise<void> {
+    await Promise.all([
+      productService.init(),
+      orderService.init(),
+      customerService.init(true),
+      inventoryService.init(true),
+    ]);
+  }
+
   private attachEvents(): void {
-    // Pick custom data folder
-    this.container.querySelector('#btn-pick-data-folder')?.addEventListener('click', async () => {
+    // Migrate & copy entire folder (orders, products, customers, inventory, images/)
+    this.container.querySelector('#btn-migrate-data-folder')?.addEventListener('click', async () => {
       try {
-        const selected = await storageService.pickDataFolder();
-        if (selected) {
-          await Promise.all([
-            productService.init(),
-            orderService.init(),
-            customerService.init(true),
-          ]);
-          toast.show('Thành công', `Đã chuyển sang thư mục: ${selected}`, 'success');
-          this.render();
+        const currentDir = storageService.getDataFolderPath();
+        const targetDir = await storageService.selectFolderDialog('Chọn thư mục đích để sao chép và chuyển dữ liệu MunKek');
+        if (!targetDir) return;
+
+        const confirmed = await showConfirmModal({
+          title: 'Xác nhận chuyển thư mục dữ liệu',
+          message: `MunKek sẽ sao chép đồng bộ đơn hàng, sản phẩm, khách hàng, kho hàng (inventory.json) và thư mục ảnh (images/) từ "${escapeHtml(currentDir)}" sang "${escapeHtml(targetDir)}", kiểm tra tính hợp lệ rồi chuyển sang thư mục mới.`,
+          confirmText: 'Sao chép & Chuyển',
+          cancelText: 'Hủy',
+        });
+        if (!confirmed) return;
+
+        const res = await storageService.migrateData(currentDir, targetDir);
+        if (res.success) {
+          await this.reloadAllServices();
+          toast.show(
+            'Đã chuyển thư mục dữ liệu',
+            `Đã đồng bộ ${res.copiedFiles.length} tệp dữ liệu và ${res.copiedImages} ảnh sang "${targetDir}".`,
+            'success'
+          );
+          await this.render();
         }
       } catch (err) {
-        toast.show('Lỗi', String(err instanceof Error ? err.message : err), 'error');
+        toast.show('Không thể chuyển thư mục', err instanceof Error ? err.message : String(err), 'error');
+      }
+    });
+
+    // Open another existing/empty data folder (verifies contents first)
+    this.container.querySelector('#btn-pick-data-folder')?.addEventListener('click', async () => {
+      try {
+        const selected = await storageService.selectFolderDialog('Chọn thư mục dữ liệu MunKek để mở');
+        if (!selected) return;
+
+        await storageService.verifyDataFolderContents(selected);
+        await storageService.setupDataFolder(selected);
+        await this.reloadAllServices();
+        toast.show('Đã chuyển thư mục', `Đang mở thư mục dữ liệu: ${selected}`, 'success');
+        await this.render();
+      } catch (err) {
+        toast.show('Không thể mở thư mục', err instanceof Error ? err.message : String(err), 'error');
       }
     });
 
@@ -232,33 +306,25 @@ export class SettingsPage {
 
       const res = await backupService.exportCsv();
       btn.disabled = false;
-      btn.innerHTML = '<span>📥</span> Xuất đơn hàng ra Excel';
+      btn.textContent = 'Xuất đơn hàng ra Excel';
 
-      if (res.success) {
-        toast.show('Thành công', res.message, 'success');
-      } else {
-        toast.show('Thông báo', res.message, 'info');
-      }
+      toast.show(res.success ? 'Thành công' : 'Thông báo', res.message, res.success ? 'success' : 'info');
     });
 
     // Export Products CSV
     this.container.querySelector('#btn-export-products-csv')?.addEventListener('click', async () => {
       const btn = this.container.querySelector('#btn-export-products-csv') as HTMLButtonElement;
       btn.disabled = true;
-      btn.textContent = 'Đang xuất menu...';
+      btn.textContent = 'Đang xuất danh mục...';
 
       const res = await backupService.exportProductsCsv();
       btn.disabled = false;
-      btn.innerHTML = '<span>📥</span> Xuất menu bánh ra Excel';
+      btn.textContent = 'Xuất danh mục ra Excel';
 
-      if (res.success) {
-        toast.show('Thành công', res.message, 'success');
-      } else {
-        toast.show('Thông báo', res.message, 'info');
-      }
+      toast.show(res.success ? 'Thành công' : 'Thông báo', res.message, res.success ? 'success' : 'info');
     });
 
-    // Backup JSON
+    // Backup Orders JSON
     this.container.querySelector('#btn-backup-json')?.addEventListener('click', async () => {
       const btn = this.container.querySelector('#btn-backup-json') as HTMLButtonElement;
       btn.disabled = true;
@@ -266,20 +332,25 @@ export class SettingsPage {
 
       const res = await backupService.backupJson();
       btn.disabled = false;
-      btn.innerHTML = '<span>💾</span> Tạo bản sao lưu ngay';
+      btn.textContent = 'Tạo bản sao lưu đơn hàng';
 
-      if (res.success) {
-        toast.show('Thành công', res.message, 'success');
-      } else {
-        toast.show('Thông báo', res.message, 'info');
-      }
+      toast.show(res.success ? 'Thành công' : 'Thông báo', res.message, res.success ? 'success' : 'info');
     });
 
-    // Restore JSON with confirm
+    // Restore Orders JSON
     this.container.querySelector('#btn-restore-json')?.addEventListener('click', async () => {
+      if (inventoryService.hasInventoryData()) {
+        toast.show(
+          'Đang khóa phục hồi đơn lẻ',
+          'Hãy mở một thư mục dữ liệu riêng để phục hồi file JSON chỉ chứa đơn hàng.',
+          'warning'
+        );
+        return;
+      }
+
       const confirmed = await showConfirmModal({
-        title: 'Xác nhận phục hồi dữ liệu',
-        message: 'Hệ thống sẽ nạp dữ liệu từ file sao lưu của bạn. Trước khi thay thế, MunKek sẽ tự động tạo một bản sao lưu an toàn của dữ liệu hiện tại trong thư mục backups. Bạn có muốn tiếp tục?',
+        title: 'Xác nhận phục hồi đơn hàng',
+        message: 'Hệ thống sẽ nạp danh sách đơn từ file JSON sao lưu. Trước khi thay thế, MunKek sẽ tự động tạo một bản sao lưu an toàn trong thư mục backups. Bạn có muốn tiếp tục?',
         confirmText: 'Chọn file để phục hồi',
         cancelText: 'Hủy bỏ',
         isDanger: false,
@@ -290,9 +361,9 @@ export class SettingsPage {
       const res = await backupService.pickAndRestoreJson();
       if (res.success) {
         toast.show('Thành công', res.message, 'success');
-        this.render();
+        await this.render();
       } else {
-        toast.show('Thông báo', res.message, 'info');
+        toast.show('Thông báo', res.message, 'warning');
       }
     });
 
@@ -305,7 +376,7 @@ export class SettingsPage {
       try {
         const res = await updateService.checkForUpdates(false);
         btn.disabled = false;
-        btn.innerHTML = '<span>🔄</span> Kiểm tra bản cập nhật mới';
+        btn.textContent = 'Kiểm tra bản cập nhật mới';
 
         if (res.status === 'AVAILABLE') {
           showUpdateDialog(res.info);
@@ -316,7 +387,7 @@ export class SettingsPage {
         }
       } catch {
         btn.disabled = false;
-        btn.innerHTML = '<span>🔄</span> Kiểm tra bản cập nhật mới';
+        btn.textContent = 'Kiểm tra bản cập nhật mới';
         toast.show('Thông báo', 'Không thể kiểm tra cập nhật (offline).', 'info');
       }
     });

@@ -60,6 +60,11 @@ Nhận diện nhẹ theo nhóm hàng (`.cat-tone-*`): Son (mận), Hoa (hồng �
   - Biểu đồ xu hướng dạng cột từ trục 0 (tự gộp ngày/tuần/tháng, chuyển đổi giữa Giá trị đơn và Số đơn, đi kèm bảng số đọc bằng bàn phím).
   - So sánh nhóm hàng bằng thanh ngang từ trục 0 theo giá trị sau giảm; bảng sản phẩm xếp theo giá trị sau giảm, tổng chi tiết khớp tuyệt đối tổng kỳ.
   - Tiền cọc đã ghi và lợi nhuận gộp (nếu có giá vốn đáng tin) tách riêng vào khối phụ trung thực, không suy diễn thu đủ khi thiếu dữ liệu.
+  - Tab **Nhập hàng & tồn kho** bổ sung tối đa 3 chỉ số nổi bật (**Tiền nhập đã ghi**, **Số phiếu nhập**, **Mặt hàng cần nhập — Hiện tại**) cùng danh sách cần nhập có ảnh và nút Nhập thêm.
+- **Kho hàng (Tồn kho & Phiếu nhập)**:
+  - Một mục **Kho hàng** ngay sau **Sản phẩm** trên sidebar, mở tab **Tồn kho** và tab **Phiếu nhập** cùng một nút chính **Nhập hàng**.
+  - Bảng tồn kho hiển thị thumbnail `object-fit: contain` (kèm 4 mẫu mặc định), tên/mã, tồn theo đúng đơn vị hoặc **Chưa theo dõi**, giá nhập gần nhất có giá và thao tác Chi tiết / Nhập thêm.
+  - Form tạo/sửa phiếu nhập chạy ngay trong trang (không chồng 2 modal), có ô tìm sản phẩm điều hướng bằng bàn phím, gợi ý giá nhập trước đó chỉ điền khi chọn, ô tồn có sẵn cho hàng chưa theo dõi và chân trang neo cố định tổng tiền cùng nút **Ghi nhận nhập hàng**.
 - **Accessibility (WCAG 2.2)**:
   - Trạng thái rỗng, không tìm thấy, đang lưu, lỗi và thành công luôn có cả chữ và màu rõ ràng.
   - Phím `Tab` hiển thị focus ring 2 lớp tương phản cao (`:focus-visible`); `Escape` đóng modal; hỗ trợ bàn phím cho toàn bộ biểu đồ (qua bảng số liệu đi kèm).
