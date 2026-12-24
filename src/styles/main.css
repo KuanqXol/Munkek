@@ -3175,6 +3175,18 @@ summary:focus-visible,
   flex-wrap: wrap;
 }
 
+.inventory-filter-bar .search-input-wrap {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.inventory-filter-bar .filter-select {
+  width: auto;
+  min-width: 140px;
+  max-width: 210px;
+  flex: 0 1 auto;
+}
+
 /* Stock & Receipts Tables */
 .inv-product-cell {
   display: flex;

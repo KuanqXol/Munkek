@@ -465,6 +465,15 @@ class MunKekApp {
         topActions.querySelector('#top-btn-view-orders')?.addEventListener('click', () => {
           this.navigateTo('orders');
         });
+      } else if (page === 'inventory') {
+        topActions.innerHTML = `
+          <button class="btn btn-secondary btn-sm" id="top-btn-new-order">
+            ${icons.plus} <span>Tạo đơn mới</span>
+          </button>
+        `;
+        topActions.querySelector('#top-btn-new-order')?.addEventListener('click', () => {
+          this.navigateTo('pos');
+        });
       } else {
         topActions.innerHTML = `
           <button class="btn btn-primary btn-sm" id="top-btn-new-order">

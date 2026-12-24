@@ -485,9 +485,9 @@ export class InventoryPage {
           <thead>
             <tr>
               <th>Sản phẩm</th>
-              <th style="width: 175px;">Tồn hiện tại</th>
-              <th class="col-num" style="width: 168px;">Giá nhập gần nhất</th>
-              <th class="col-actions" style="width: 176px;">Thao tác</th>
+              <th style="width: 132px;">Tồn hiện tại</th>
+              <th class="col-num" style="width: 136px;">Giá nhập gần nhất</th>
+              <th class="col-actions" style="width: 158px;">Thao tác</th>
             </tr>
           </thead>
           <tbody>
@@ -2206,11 +2206,11 @@ export class InventoryPage {
         <table class="data-table inventory-receipts-table">
           <thead>
             <tr>
-              <th style="width: 126px;">Ngày nhập</th>
-              <th style="width: 112px;">Mã phiếu</th>
+              <th style="width: 112px;">Ngày nhập</th>
+              <th style="width: 98px;">Mã phiếu</th>
               <th>Nhà cung cấp / Hàng nhập</th>
-              <th class="col-num" style="width: 185px;">Tiền nhập</th>
-              <th class="col-actions" style="width: 132px;">Thao tác</th>
+              <th class="col-num" style="width: 158px;">Tiền nhập</th>
+              <th class="col-actions" style="width: 118px;">Thao tác</th>
             </tr>
           </thead>
           <tbody>
