@@ -7,9 +7,12 @@ export interface ConfirmOptions {
 }
 
 export function showConfirmModal(options: ConfirmOptions): Promise<boolean> {
+  const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
 
     const confirmBtnClass = options.isDanger ? 'btn btn-danger' : 'btn btn-primary';
 
@@ -39,6 +42,7 @@ export function showConfirmModal(options: ConfirmOptions): Promise<boolean> {
         if (overlay.parentElement) {
           overlay.parentElement.removeChild(overlay);
         }
+        previousFocus?.focus?.();
       }, 150);
       resolve(result);
     };

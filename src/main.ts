@@ -5,6 +5,7 @@ import { storageService } from './services/storageService.ts';
 import { productService } from './services/productService.ts';
 import { orderService } from './services/orderService.ts';
 import { customerService } from './services/customerService.ts';
+import { inventoryService } from './services/inventoryService.ts';
 import { updateService } from './services/updateService.ts';
 import { showUpdateDialog } from './components/UpdateDialog.ts';
 import { toast } from './components/Toast.ts';
@@ -16,10 +17,11 @@ import { OrdersPage } from './pages/OrdersPage.ts';
 import { CustomersPage } from './pages/CustomersPage.ts';
 import { AnalyticsPage } from './pages/AnalyticsPage.ts';
 import { ProductsPage } from './pages/ProductsPage.ts';
+import { InventoryPage } from './pages/InventoryPage.ts';
 import { SettingsPage } from './pages/SettingsPage.ts';
 import { OrderFormPage } from './pages/OrderFormPage.ts';
 
-export type PageId = 'pos' | 'orders' | 'customers' | 'analytics' | 'products' | 'settings' | 'edit-order';
+export type PageId = 'pos' | 'orders' | 'customers' | 'analytics' | 'products' | 'inventory' | 'settings' | 'edit-order';
 
 class MunKekApp {
   private currentPage: PageId = 'pos';
@@ -64,6 +66,7 @@ class MunKekApp {
     await productService.init();
     await orderService.init();
     await customerService.init();
+    await inventoryService.init();
 
     this.renderAppShell();
     await this.navigateTo(this.currentPage);
@@ -359,6 +362,10 @@ class MunKekApp {
             <span class="nav-icon">${icons.cake}</span>
             <span>Sản phẩm</span>
           </button>
+          <button class="nav-item ${this.currentPage === 'inventory' ? 'active' : ''}" data-page="inventory">
+            <span class="nav-icon">${icons.inventory}</span>
+            <span>Kho hàng</span>
+          </button>
           <button class="nav-item ${this.currentPage === 'orders' ? 'active' : ''}" data-page="orders">
             <span class="nav-icon">${icons.orders}</span>
             <span>Đơn hàng</span>
@@ -439,6 +446,7 @@ class MunKekApp {
       customers: 'Khách hàng',
       analytics: 'Thống kê bán hàng',
       products: 'Danh mục sản phẩm',
+      inventory: 'Kho hàng',
       settings: 'Dữ liệu & Cài đặt',
       'edit-order': 'Chỉnh sửa đơn hàng',
     };
@@ -498,6 +506,11 @@ class MunKekApp {
       case 'products': {
         const products = new ProductsPage(viewport, (p, arg) => this.navigateTo(p as PageId, arg));
         await products.render();
+        break;
+      }
+      case 'inventory': {
+        const inventory = new InventoryPage(viewport, (p, arg) => this.navigateTo(p as PageId, arg), this.currentPageParam);
+        await inventory.render();
         break;
       }
       case 'settings': {
